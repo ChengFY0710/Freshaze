@@ -201,7 +201,7 @@ private class DesktopWindowFixture(method: String) : AutoCloseable {
     robot = Robot()
     awaitCondition("source registration/capture and effect drawing") {
       onEdt {
-        state.areas.size == 1 && state.areas.single().contentLayer != null &&
+        state.areas.size == 1 && state.areas.single().publishedSnapshot != null &&
           state.areas.single().contentVersion > 0 && effectDraws.get() > 0 &&
           sourceHost.get() != null && effectHost.get() != null
       }

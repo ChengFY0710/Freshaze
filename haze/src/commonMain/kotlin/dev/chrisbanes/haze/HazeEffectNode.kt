@@ -5,6 +5,9 @@
 
 package dev.chrisbanes.haze
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,11 +18,13 @@ import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.modifier.ModifierLocalModifierNode
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
@@ -40,6 +45,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.jvm.JvmInline
+import kotlin.math.roundToInt
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -56,6 +62,7 @@ internal class HazeEffectNode(
   ObserverModifierNode,
   DrawModifierNode,
   TraversableNode,
+  HazeSnapshotConsumer,
   HazeSourceSelectionHost {
 
   override val traverseKey: Any
@@ -81,7 +88,7 @@ internal class HazeEffectNode(
         }
         // The content layer is only drawn for Content; free it now rather than at detach.
         if (isAttached && previousInput === HazeInput.Content) {
-          contentDrawArea.releaseContentLayer(requireGraphicsContext())
+          releaseContentDrawLayer()
         }
         sourceSelection.refreshResolvedSourcesInput(previousSources)
       }
@@ -91,6 +98,7 @@ internal class HazeEffectNode(
   private val backdrop = HazeBackdropController(this, sourceSelection, createBackdropRenderer)
   private val configuredSurfaces = mutableSetOf<HazeConfiguredSurfaceDraw>()
   private var preDrawListenerAreas: List<HazeArea> = emptyList()
+  private var snapshotConsumerAreas: List<HazeArea> = emptyList()
 
   internal fun resolvedSourcesInput(): HazeInput.Sources? = sourceSelection.resolvedSourcesInput()
 
@@ -98,6 +106,58 @@ internal class HazeEffectNode(
 
   override fun traverseSourceAncestors(block: (TraversableNode) -> Boolean) {
     traverseAncestors(HazeTraversableNodeKeys.Source, block)
+  }
+
+  override fun traverseSourceContainmentAncestors(block: (TraversableNode) -> Boolean) {
+    val visited = mutableSetOf<TraversableNode>()
+    fun visit(node: DelegatableNode) {
+      node.traverseAncestors(HazeTraversableNodeKeys.Source) { ancestor ->
+        visited.add(ancestor) && block(ancestor)
+      }
+    }
+    // The effect's own source ancestors record its output when it draws in place.
+    visit(this)
+    // A surface owner draws a relocated member's output, so the owner's source ancestors record
+    // it as well. Union both: a conservative exclusion cannot create a cycle.
+    val owner = surface.owner
+    if (owner is Modifier.Node && owner.isAttached) {
+      visit(owner)
+    }
+  }
+
+  /**
+   * A selected source published a new snapshot generation. The effect must redraw to record the
+   * new immutable layer instead of the retired one, and a surface owner must redraw to re-record
+   * its members' inputs.
+   */
+  override fun onSourceSnapshotPublished() {
+    if (!isAttached) return
+    if (!needsSourceSnapshotInvalidation) {
+      needsSourceSnapshotInvalidation = true
+      // A draw already pending from another reason reads the new snapshot too, so one
+      // invalidation per pending draw is enough.
+      if (
+        !needsPreDrawInvalidation &&
+        !needsDirtyFieldsInvalidation &&
+        !needsVisualEffectInvalidation &&
+        !needsContentInvalidation
+      ) {
+        invalidateHazeDraw(HazeInvalidationReason.SourceSnapshot)
+      }
+      invalidateSurfaceOwnerDraw()
+    }
+  }
+
+  private fun syncSnapshotConsumers() {
+    val desiredAreas = if (isAttached) areas else emptyList()
+    if (desiredAreas === snapshotConsumerAreas) return
+    for (area in snapshotConsumerAreas) {
+      if (area !in desiredAreas) area.removeSnapshotConsumer(this)
+    }
+    for (area in desiredAreas) {
+      if (area !in snapshotConsumerAreas) area.addSnapshotConsumer(this)
+    }
+    snapshotConsumerAreas = desiredAreas
   }
 
   override fun onSourceSelectionRefreshed(inputsChanged: Boolean) {
@@ -112,6 +172,7 @@ internal class HazeEffectNode(
 
   // Independent reasons can invalidate the same pending draw.
   private var needsPreDrawInvalidation = false
+  private var needsSourceSnapshotInvalidation = false
   private var needsDirtyFieldsInvalidation = false
   private var needsVisualEffectInvalidation = false
   private var needsNextFrameVisualEffectInvalidation = false
@@ -233,8 +294,27 @@ internal class HazeEffectNode(
   private val lazyContentDrawArea = lazy { HazeArea() }
   private val contentDrawArea by lazyContentDrawArea
 
+  /**
+   * The reusable layer recording this effect's own content for [HazeInput.Content]. Unlike source
+   * content, it is never sampled by other effects and stays outside the source snapshot system.
+   *
+   * State, as it was on the content area before: its release on detach must invalidate deactivated
+   * draws, or Content effects keep drawing their last cached layer.
+   */
+  private var contentDrawLayer: GraphicsLayer? by mutableStateOf(null)
+
   /** Whether the content [HazeArea] exists; only [HazeInput.Content] needs one. */
   internal val hasContentDrawArea: Boolean get() = lazyContentDrawArea.isInitialized()
+
+  internal val contentDrawLayerForTest: GraphicsLayer? get() = contentDrawLayer
+
+  private fun releaseContentDrawLayer() {
+    contentDrawLayer?.let { layer ->
+      HazeLogger.d(TAG) { "Releasing content layer: $layer" }
+      requireGraphicsContext().releaseGraphicsLayer(layer)
+    }
+    contentDrawLayer = null
+  }
 
   private var typedEffect: HazeEffectRendererBinding<*>? = null
   internal val typedEffectRenderer: HazeEffectRenderer<*>? get() = typedEffect?.renderer
@@ -367,9 +447,10 @@ internal class HazeEffectNode(
     // A draw may already have cleared the selection with the demand removal still pending.
     sourceSelection.syncCaptureDemand()
     syncPreDrawListeners()
+    syncSnapshotConsumers()
     geometry.clearAreaTransforms()
     sourceSelection.resetSeenAreas()
-    if (hasContentDrawArea) contentDrawArea.releaseContentLayer(requireGraphicsContext())
+    if (hasContentDrawArea) releaseContentDrawLayer()
     clearRetainedOutput()
     pointerInputDelegate?.let { delegate ->
       val renderer = typedEffectRenderer as? HazeEffectRendererInteraction
@@ -583,7 +664,7 @@ internal class HazeEffectNode(
       try {
         if (explicitInput === HazeInput.Content && size.minDimension > 0f) {
           recordSurfaceContent()
-          withVisualEffectTransform { contentDrawArea.contentLayer?.let { drawLayer(it) } }
+          withVisualEffectTransform { contentDrawLayer?.let { drawLayer(it) } }
         } else {
           withVisualEffectTransform { drawContentSafely() }
         }
@@ -668,12 +749,12 @@ internal class HazeEffectNode(
 
   private fun ContentDrawScope.drawContentEffect() {
     recordSurfaceContent()
-    val contentLayer = checkNotNull(contentDrawArea.contentLayer)
+    val layer = checkNotNull(contentDrawLayer)
     val scope = effectDrawScope()
     prepareEffectDraw(scope)
     withVisualEffectTransform {
       if (shouldDrawContentBehindEffect()) {
-        drawLayer(contentLayer)
+        drawLayer(layer)
       }
       drawEffect(scope)
       drawEffectForeground(scope)
@@ -681,17 +762,18 @@ internal class HazeEffectNode(
   }
 
   private fun ContentDrawScope.recordSurfaceContent() {
-    val contentLayer = contentDrawArea.contentLayer
+    val layer = contentDrawLayer
       ?.takeUnless { it.isReleased }
       ?: requireGraphicsContext().createGraphicsLayer().also {
-        contentDrawArea.contentLayer = it
-        HazeLogger.d(TAG) { "Updated contentLayer in content HazeArea" }
+        contentDrawLayer = it
+        HazeLogger.d(TAG) { "Updated content layer in HazeEffectNode" }
       }
-    contentLayer.record(size.toIntSize()) {
+    layer.record(size.toIntSize()) {
       this@recordSurfaceContent.drawContentSafely()
     }
     val effectOnlyDraw = needsVisualEffectInvalidation &&
       !needsPreDrawInvalidation &&
+      !needsSourceSnapshotInvalidation &&
       !needsDirtyFieldsInvalidation &&
       !needsContentInvalidation
     if (!effectOnlyDraw) {
@@ -882,6 +964,7 @@ internal class HazeEffectNode(
       contentDrawArea.windowId = windowId
     }
     syncPreDrawListeners()
+    syncSnapshotConsumers()
     val state = this.state
 
     // Different Compose roots can share one window but cannot share root-local coordinates.
@@ -1084,6 +1167,7 @@ internal class HazeEffectNode(
 
   private fun resetPendingInvalidations() {
     needsPreDrawInvalidation = false
+    needsSourceSnapshotInvalidation = false
     needsDirtyFieldsInvalidation = false
     needsVisualEffectInvalidation = false
     needsNextFrameVisualEffectInvalidation = false
@@ -1105,6 +1189,7 @@ internal class HazeEffectNode(
       !needsDirtyFieldsInvalidation &&
       !needsVisualEffectInvalidation &&
       !needsPreDrawInvalidation &&
+      !needsSourceSnapshotInvalidation &&
       !needsContentInvalidation
     ) {
       needsDirtyFieldsInvalidation = true
@@ -1196,7 +1281,25 @@ internal class HazeEffectNode(
         )
   }
 
-  internal fun hasDrawableSourceLayers(): Boolean = areas.any { it.drawableContentLayer != null }
+  internal fun hasDrawableSourceLayers(): Boolean =
+    areas.any { it.drawableSnapshot != null || drawableContentInputLayer(it) != null }
+
+  /**
+   * The layer that draws [area] as effect input, or null when there is no drawable input.
+   *
+   * Source areas draw the layer of their published snapshot. [HazeInput.Content] records its own
+   * content into a reusable layer, which is not part of the source snapshot system.
+   */
+  internal fun drawableInputLayer(area: HazeArea): GraphicsLayer? =
+    area.drawableSnapshot?.layer ?: drawableContentInputLayer(area)
+
+  internal fun drawableContentInputLayer(area: HazeArea): GraphicsLayer? {
+    if (explicitInput !== HazeInput.Content) return null
+    if (!lazyContentDrawArea.isInitialized() || area !== contentDrawArea) return null
+    val areaSize = area.size
+    if (!areaSize.isSpecified || areaSize.minDimension.roundToInt() < 1) return null
+    return contentDrawLayer?.takeUnless { it.isReleased || it.size.width <= 0f || it.size.height <= 0f }
+  }
 
   internal fun hasDrawableInput(): Boolean =
     (explicitInput is HazeInput.Backdrop && !backdrop.usesFallback) ||
@@ -1208,11 +1311,12 @@ internal class HazeEffectNode(
       ?.let { return it }
     val snapshots = ArrayList<HazeEffectInputSnapshotEntry>(areas.size)
     for (area in areas) {
-      val layer = area.drawableContentLayer ?: continue
+      val snapshot = area.drawableSnapshot
+      val layer = snapshot?.layer ?: drawableContentInputLayer(area) ?: continue
       val sourceTransform = Snapshot.withoutReadObservation { sourceTransformInEffect(area) }
       snapshots += HazeEffectInputSnapshotEntry(
         areaIdentity = area,
-        layerIdentity = layer,
+        layerIdentity = snapshot ?: layer,
         contentVersion = area.contentVersion,
         transform = sourceTransform,
         size = area.size,
@@ -1314,13 +1418,14 @@ private class HazeEffectInputSnapshotImpl(
 
     var drawableIndex = 0
     for (area in node.areas) {
-      val layer = area.drawableContentLayer ?: continue
+      val snapshot = area.drawableSnapshot
+      val layer = snapshot?.layer ?: node.drawableContentInputLayer(area) ?: continue
       val sourceTransform = Snapshot.withoutReadObservation { node.sourceTransformInEffect(area) }
       val entry = entries.getOrNull(drawableIndex++) ?: return false
       if (
         !entry.matches(
           areaIdentity = area,
-          layerIdentity = layer,
+          layerIdentity = snapshot ?: layer,
           contentVersion = area.contentVersion,
           transform = sourceTransform,
           size = area.size,

@@ -179,6 +179,7 @@ class HazeEffectStateTransitionsTest {
 
     override fun clearRetainedOutput() = Unit
     override fun traverseSourceAncestors(block: (TraversableNode) -> Boolean) = Unit
+    override fun traverseSourceContainmentAncestors(block: (TraversableNode) -> Boolean) = Unit
 
     override fun onSourceSelectionRefreshed(inputsChanged: Boolean) {
       sourceStateUpdates++

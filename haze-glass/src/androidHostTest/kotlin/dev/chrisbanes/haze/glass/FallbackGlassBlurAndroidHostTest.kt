@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -42,6 +43,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.TrimMemoryLevel
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.test.ScreenshotTest
+import dev.chrisbanes.haze.test.ScreenshotUiTest
 import dev.chrisbanes.haze.test.runScreenshotTest
 import org.junit.Test
 import org.robolectric.annotation.Config
@@ -313,11 +315,11 @@ class FallbackGlassBlurAndroidHostTest : ScreenshotTest() {
         )
       }
     }
-    val first = captureRootPixels()[150, 100]
+    val first = settledRootPixels()[150, 100]
     val delegate = effect.delegate as FallbackGlassDelegate
     val firstEffect = checkNotNull(delegate.filteredInputEffectForTest)
     color.value = Color.Blue
-    val second = captureRootPixels()[150, 100]
+    val second = settledRootPixels()[150, 100]
     assertThat(first.red).isGreaterThan(first.blue)
     assertThat(second.blue).isGreaterThan(second.red)
     if (Build.VERSION.SDK_INT == 31) {
@@ -333,19 +335,19 @@ class FallbackGlassBlurAndroidHostTest : ScreenshotTest() {
     assertThat(delegate.filteredInputLayerForTest).isNull()
     assertThat(delegate.filteredInputRecordCountForTest).isEqualTo(records)
     color.value = Color.Red
-    captureRootPixels()
+    settledRootPixels()
     val restoredLayer = checkNotNull(delegate.filteredInputLayerForTest)
     radius.value = 0.dp
-    captureRootPixels()
+    settledRootPixels()
     assertThat(restoredLayer.isReleased).isTrue()
     radius.value = 4.dp
-    captureRootPixels()
+    settledRootPixels()
     val nextLayer = checkNotNull(delegate.filteredInputLayerForTest)
     effect.onTrimMemory(TrimMemoryLevel.MODERATE)
     assertThat(nextLayer.isReleased).isTrue()
 
     progressive.value = HazeProgressive.verticalGradient(startIntensity = 0.5f, endIntensity = 0.5f)
-    captureRootPixels()
+    settledRootPixels()
     val retainedLayers = listOf(
       checkNotNull(delegate.filteredInputSourceLayerForTest),
       checkNotNull(delegate.filteredInputLayerForTest),
@@ -354,15 +356,15 @@ class FallbackGlassBlurAndroidHostTest : ScreenshotTest() {
     retainedLayers.forEach { assertThat(it.isReleased).isFalse() }
 
     opacity.value = 0f
-    captureRootPixels()
+    settledRootPixels()
     retainedLayers.forEach { assertThat(it.isReleased).isTrue() }
     assertThat(delegate.filteredInputLayerForTest).isNull()
     color.value = Color.Blue
-    captureRootPixels()
+    settledRootPixels()
     assertThat(delegate.filteredInputLayerForTest).isNull()
 
     opacity.value = 1f
-    val visibleAgain = captureRootPixels()[150, 100]
+    val visibleAgain = settledRootPixels()[150, 100]
     assertThat(visibleAgain.blue).isGreaterThan(visibleAgain.red)
     assertThat(checkNotNull(delegate.filteredInputLayerForTest)).isNotSameInstanceAs(retainedLayers[1])
   }
@@ -612,4 +614,14 @@ class FallbackGlassBlurAndroidHostTest : ScreenshotTest() {
   private fun Modifier.pxSize(width: Int, height: Int): Modifier = with(LocalDensity.current) {
     size(width.toDp(), height.toDp())
   }
+}
+
+/**
+ * Draws twice: a source content change publishes its new snapshot during one draw, and effects
+ * record that snapshot on the following draw.
+ */
+private fun ScreenshotUiTest.settledRootPixels(): PixelMap {
+  waitForIdle()
+  captureRootPixels()
+  return captureRootPixels()
 }

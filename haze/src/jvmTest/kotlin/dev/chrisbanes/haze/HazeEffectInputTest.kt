@@ -54,7 +54,7 @@ class HazeEffectInputTest {
 
     val area = state.areas.single()
     assertThat(area.contentVersion).isEqualTo(0L)
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
   }
 
   @Test
@@ -72,7 +72,7 @@ class HazeEffectInputTest {
     val area = state.areas.single()
     assertThat(area.captureConsumerCount).isEqualTo(1)
     assertThat(area.contentVersion).isGreaterThan(0L)
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
   }
 
   @Test
@@ -98,7 +98,7 @@ class HazeEffectInputTest {
     val area = state.areas.single()
     assertThat(area.captureConsumerCount).isEqualTo(1)
     assertThat(area.contentVersion).isGreaterThan(0L)
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
   }
 
   @Test
@@ -126,13 +126,13 @@ class HazeEffectInputTest {
 
     val area = state.areas.single()
     assertThat(area.captureConsumerCount).isEqualTo(1)
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
 
     input.value = HazeInput.Content
     waitForIdle()
 
     assertThat(area.captureConsumerCount).isEqualTo(0)
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
   }
 
   @Test
@@ -153,20 +153,20 @@ class HazeEffectInputTest {
     }
     waitForIdle()
 
-    val area = checkNotNull(node).areas.single()
-    val layer = checkNotNull(area.contentLayer)
+    val effectNode = checkNotNull(node)
+    val layer = checkNotNull(effectNode.contentDrawLayerForTest)
     assertThat(layer.isReleased).isFalse()
 
     input.value = HazeInput.Sources(state)
     waitForIdle()
 
-    assertThat(area.contentLayer).isNull()
+    assertThat(effectNode.contentDrawLayerForTest).isNull()
     assertThat(layer.isReleased).isTrue()
 
     input.value = HazeInput.Content
     waitForIdle()
 
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(effectNode.contentDrawLayerForTest).isNotNull()
     val pixels = onNodeWithTag("effect").captureToImage().toPixelMap()
     assertThat(pixels[50, 50]).isEqualTo(Color.Red)
   }
@@ -224,13 +224,13 @@ class HazeEffectInputTest {
 
     val area = state.areas.single()
     assertThat(area.captureConsumerCount).isEqualTo(1)
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
 
     selection.value = HazeSourceSelection.All.where { false }
     waitForIdle()
 
     assertThat(area.captureConsumerCount).isEqualTo(0)
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
   }
 
   @Test
@@ -250,17 +250,17 @@ class HazeEffectInputTest {
 
     val area = state.areas.single()
     assertThat(area.captureConsumerCount).isEqualTo(2)
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
 
     showFirst.value = false
     waitForIdle()
     assertThat(area.captureConsumerCount).isEqualTo(1)
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
 
     showSecond.value = false
     waitForIdle()
     assertThat(area.captureConsumerCount).isEqualTo(0)
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
   }
 
   @Test

@@ -20,11 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.node.ModifierNodeElement
@@ -181,44 +179,96 @@ internal class HazeArea {
   }
 
   /**
-   * Internal content [GraphicsLayer] used when capturing source content for effects.
+   * The latest published snapshot of this source's content.
    *
-   * This is exposed for effect implementations and is not a stable public contract.
+   * Only snapshots are exposed for sampling: a recording layer never appears here, and a published
+   * snapshot is never recorded again. Null while the source has no capture demand.
    */
-  internal var contentLayer: GraphicsLayer? by mutableStateOf(null)
-    internal set
+  internal var publishedSnapshot: HazeSourceSnapshot? = null
+    private set
+
+  // Observable only for the transition between no snapshot and a published one. Replacing a
+  // published snapshot with a newer generation must not invalidate consumers on its own: a source
+  // redraws whenever its parent redraws, and a state write per generation would make every effect
+  // that reads a snapshot invalidate itself, redraw its parent, and so redraw the source forever.
+  private var snapshotPublished: Boolean by mutableStateOf(false)
+
+  private var publishGeneration: Long = 0L
+
+  /** Allocates the next monotonic snapshot generation for this area. */
+  internal fun nextSnapshotGeneration(): Long = ++publishGeneration
 
   /**
-   * The bounds of [contentLayer] that effects sample, in this area's local pixels, while input
-   * sharing expands them with outsets. Null means the layout bounds, `(0, 0)` to [size].
+   * The bounds of [publishedSnapshot] that effects sample, in this area's local pixels, while
+   * input sharing expands them with outsets. Null means the layout bounds, `(0, 0)` to [size].
    */
   internal var inputBounds: Rect? by mutableStateOf(null)
     internal set
 
-  /** Releases [contentLayer] through [graphicsContext], if there is one, and clears it. */
-  internal fun releaseContentLayer(graphicsContext: GraphicsContext) {
-    contentLayer?.let { layer ->
-      HazeLogger.d("HazeArea") { "Releasing content layer: $layer" }
-      graphicsContext.releaseGraphicsLayer(layer)
+  /**
+   * [publishedSnapshot] when it can be drawn: not retired, not released, with a non-empty recorded
+   * size, and with logical [size] of at least one rounded pixel. This is the single drawable-input
+   * predicate; preflight checks delegate to it.
+   *
+   * Reads [snapshotPublished], [size], and [inputBounds]: consumers must redraw when a snapshot
+   * becomes available or unavailable, when the logical size changes, or when input outsets change
+   * (Skia applies a layer's outsets when a consumer records it).
+   */
+  internal val drawableSnapshot: HazeSourceSnapshot?
+    get() {
+      if (!snapshotPublished) return null
+      inputBounds
+      if (!size.isSpecified || size.minDimension.roundToInt() < 1) return null
+      return publishedSnapshot?.takeIf { it.isDrawable }
     }
-    contentLayer = null
-    inputBounds = null
+
+  private val snapshotConsumers = mutableSetOf<HazeSnapshotConsumer>()
+
+  internal fun addSnapshotConsumer(consumer: HazeSnapshotConsumer) {
+    snapshotConsumers += consumer
+  }
+
+  internal fun removeSnapshotConsumer(consumer: HazeSnapshotConsumer) {
+    snapshotConsumers -= consumer
   }
 
   /**
-   * [contentLayer] when it can be drawn: not released, with a non-empty recorded size, and with
-   * logical [size] of at least one rounded pixel. This is the single drawable-input predicate;
-   * preflight checks delegate to it.
-   *
-   * Also reads [inputBounds]: Skia applies a layer's outsets when a consumer records it, so every
-   * consumer that reads the layer must redraw when they change.
+   * Publishes [snapshot] as this source's current sampling and on-screen input, retiring and
+   * releasing the previous generation and notifying every consumer to redraw with the new layer.
    */
-  internal val drawableContentLayer: GraphicsLayer?
-    get() {
-      inputBounds
-      if (!size.isSpecified || size.minDimension.roundToInt() < 1) return null
-      return contentLayer?.takeUnless { it.isReleased || it.size.width <= 0 || it.size.height <= 0 }
+  internal fun publish(snapshot: HazeSourceSnapshot) {
+    val previous = publishedSnapshot
+    publishedSnapshot = snapshot
+    snapshotPublished = true
+    // A state write only when the bounds change: equal bounds keep consumers from redrawing.
+    inputBounds = snapshot.inputBounds
+    previous?.let { old ->
+      HazeLogger.d("HazeArea") { "Retiring snapshot generation ${old.generation}: $this" }
+      old.retire()
+      old.release()
+      // A first publication is already observed through [snapshotPublished]. Replacing a
+      // published generation is notified directly: an observable state write per generation would
+      // invalidate every reader on every frame, and a redraw caused by an effect re-runs the
+      // source draw, so each write would produce another generation forever.
+      for (consumer in snapshotConsumers) {
+        consumer.onSourceSnapshotPublished()
+      }
     }
+  }
+
+  /** Retires and releases the published snapshot, if any, and clears it. */
+  internal fun releaseCapture() {
+    val snapshot = publishedSnapshot ?: return
+    publishedSnapshot = null
+    snapshotPublished = false
+    inputBounds = null
+    HazeLogger.d("HazeArea") { "Releasing snapshot generation ${snapshot.generation}: $this" }
+    snapshot.retire()
+    snapshot.release()
+  }
+
+  /** The snapshot being recorded by `HazeSourceNode`, while its layer record is running. */
+  internal var recordingSnapshotForTest: HazeSourceSnapshot? = null
 
   internal var contentDrawing: Boolean = false
 

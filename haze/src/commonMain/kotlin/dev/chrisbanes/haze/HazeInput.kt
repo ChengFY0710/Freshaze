@@ -90,7 +90,8 @@ public sealed interface HazeSourceSelection {
   /**
    * Refines this selection using immutable source metadata.
    *
-   * Repeated refinements compose with logical AND.
+   * Repeated refinements compose with logical AND. A source whose content records the effect's
+   * output is never selected, so [predicate] is only applied to the remaining sources.
    *
    * Two refinements are equal only when they share the same base selection and equal
    * [predicate]s: the same lambda instance, or equal function references on platforms where those
@@ -107,13 +108,15 @@ public sealed interface HazeSourceSelection {
 
   /**
    * Sources with a lower `zIndex` than the nearest ancestor [hazeSource] using the same state.
-   * A same-state ancestor [hazeSource] is never selected. Selects every source when there is no
-   * such ancestor.
+   * A same-state ancestor [hazeSource] is never selected, and neither is any source whose content
+   * records the effect's output (a source ancestor of the effect or of its surface owner),
+   * regardless of state. Selects every remaining source when there is no such ancestor.
    */
   public data object Behind : HazeSourceSelection
 
   /**
-   * Every source associated with the input state.
+   * Every source associated with the input state, except any source whose content records the
+   * effect's output.
    */
   public data object All : HazeSourceSelection
 }

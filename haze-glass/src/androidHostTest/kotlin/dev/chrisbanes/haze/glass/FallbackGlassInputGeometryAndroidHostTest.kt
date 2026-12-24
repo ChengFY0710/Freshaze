@@ -245,6 +245,9 @@ class FallbackGlassInputGeometryAndroidHostTest : ScreenshotTest() {
     fun capture(pattern: Pattern): PixelMap {
       scene.pattern.value = pattern
       waitForIdle()
+      // A source pattern change publishes its new snapshot during one draw, and effects record
+      // that snapshot on the following draw.
+      captureRootPixels()
       return captureRootPixels()
     }
     return Captures(capture(Pattern.Black), capture(Pattern.White), capture(Pattern.Gray), capture(Pattern.Gradient), capture(Pattern.OriginalGradient), capture(Pattern.Features))

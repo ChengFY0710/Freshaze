@@ -44,6 +44,7 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
@@ -68,15 +69,17 @@ class HazeSourceCaptureDemandTest {
     }
     waitForIdle()
     val area = state.areas.single()
-    val originalLayer = requireNotNull(area.contentLayer)
+    val originalSnapshot = requireNotNull(area.publishedSnapshot)
 
     reuseKey.intValue++
     waitForIdle()
 
     assertThat(state.areas.single()).isSameInstanceAs(area)
-    assertThat(originalLayer.isReleased).isTrue()
-    assertThat(area.contentLayer).isNotNull()
-    assertThat(requireNotNull(area.contentLayer).isReleased).isFalse()
+    assertThat(originalSnapshot.retired).isTrue()
+    assertThat(originalSnapshot.layer.isReleased).isTrue()
+    val snapshot = requireNotNull(area.publishedSnapshot)
+    assertThat(snapshot.layer).isNotSameInstanceAs(originalSnapshot.layer)
+    assertThat(snapshot.layer.isReleased).isFalse()
     assertThat(factory.renderer.snapshots.last()).isNotNull()
   }
 
@@ -103,17 +106,21 @@ class HazeSourceCaptureDemandTest {
     }
     waitForIdle()
     val area = state.areas.single()
-    val layer = requireNotNull(area.contentLayer)
+    val snapshot = requireNotNull(area.publishedSnapshot)
+    val layer = snapshot.layer
     assertThat(layer.compositingStrategy).isEqualTo(CompositingStrategy.Offscreen)
-    assertThat(area.drawableContentLayer).isSameInstanceAs(layer)
+    assertThat(area.drawableSnapshot).isSameInstanceAs(snapshot)
     assertThat(onNodeWithTag("root").captureToImage().centerPixel()).isEqualTo(Color.Red)
 
-    // Never restores normal compositing on the same layer.
+    // A published layer is never re-recorded: the next generation uses a new layer.
     inputSharing.value = HazeInputSharing.Never
     sourceColor.value = Color.Blue
     waitForIdle()
-    assertThat(area.contentLayer).isSameInstanceAs(layer)
-    assertThat(layer.compositingStrategy).isEqualTo(CompositingStrategy.Auto)
+    val next = requireNotNull(area.publishedSnapshot)
+    assertThat(next.layer).isNotSameInstanceAs(layer)
+    assertThat(layer.isReleased).isTrue()
+    assertThat(snapshot.retired).isTrue()
+    assertThat(next.layer.compositingStrategy).isEqualTo(CompositingStrategy.Auto)
     assertThat(onNodeWithTag("root").captureToImage().centerPixel()).isEqualTo(Color.Blue)
   }
 
@@ -138,13 +145,14 @@ class HazeSourceCaptureDemandTest {
     }
     waitForIdle()
     val area = state.areas.single()
-    val layer = requireNotNull(area.contentLayer)
+    val snapshot = requireNotNull(area.publishedSnapshot)
     assertThat(area.inputBounds).isNotNull()
 
     showEffect.value = false
     waitForIdle()
-    assertThat(layer.isReleased).isTrue()
-    assertThat(area.contentLayer).isNull()
+    assertThat(snapshot.retired).isTrue()
+    assertThat(snapshot.layer.isReleased).isTrue()
+    assertThat(area.publishedSnapshot).isNull()
     assertThat(area.inputBounds).isNull()
   }
 
@@ -171,7 +179,7 @@ class HazeSourceCaptureDemandTest {
     waitForIdle()
     val area = state.areas.single()
     assertThat(area.captureConsumerCount).isEqualTo(2)
-    assertThat(requireNotNull(area.contentLayer).compositingStrategy).isEqualTo(CompositingStrategy.Auto)
+    assertThat(requireNotNull(area.publishedSnapshot).layer.compositingStrategy).isEqualTo(CompositingStrategy.Auto)
     assertThat(area.inputBounds).isNull()
   }
 
@@ -192,14 +200,14 @@ class HazeSourceCaptureDemandTest {
     waitForIdle()
 
     val area = state.areas.single()
-    assertThat(requireNotNull(area.contentLayer).compositingStrategy).isEqualTo(CompositingStrategy.Auto)
+    assertThat(requireNotNull(area.publishedSnapshot).layer.compositingStrategy).isEqualTo(CompositingStrategy.Auto)
     assertThat(area.inputBounds).isNull()
     assertThat(probeOutsetFixture()).isEqualTo(UNCLIPPED_PROBES)
   }
 
   @OptIn(ExperimentalHazeApi::class)
   @Test
-  fun inputSharingToggle_restoresOverflowAndRefreshesSnapshotsOnTheSameLayer() = runComposeUiTest {
+  fun inputSharingToggle_restoresOverflowAndRefreshesSnapshotsWithNewLayers() = runComposeUiTest {
     val state = HazeState()
     val factory = DemandRecordingFactory()
     val inputSharing = mutableStateOf(HazeInputSharing.Always)
@@ -207,23 +215,29 @@ class HazeSourceCaptureDemandTest {
     setContent { OutsetFixture(state, inputSharing.value, LayerOutsets.Zero, factory) }
     waitForIdle()
     val area = state.areas.single()
-    val layer = requireNotNull(area.contentLayer)
+    val sharedSnapshot = requireNotNull(area.publishedSnapshot)
     assertThat(probeOutsetFixture()).isEqualTo(CLIPPED_PROBES)
     val shared = factory.renderer.currentSnapshot()
     assertThat(shared).isNotNull()
 
     inputSharing.value = HazeInputSharing.Never
     waitForIdle()
-    assertThat(area.contentLayer).isSameInstanceAs(layer)
-    assertThat(layer.compositingStrategy).isEqualTo(CompositingStrategy.Auto)
+    val unsharedSnapshot = requireNotNull(area.publishedSnapshot)
+    assertThat(unsharedSnapshot.layer).isNotSameInstanceAs(sharedSnapshot.layer)
+    assertThat(sharedSnapshot.retired).isTrue()
+    assertThat(sharedSnapshot.layer.isReleased).isTrue()
+    assertThat(unsharedSnapshot.layer.compositingStrategy).isEqualTo(CompositingStrategy.Auto)
     assertThat(probeOutsetFixture()).isEqualTo(UNCLIPPED_PROBES)
     val unshared = factory.renderer.currentSnapshot()
     assertThat(unshared).isNotEqualTo(shared)
 
     inputSharing.value = HazeInputSharing.Always
     waitForIdle()
-    assertThat(area.contentLayer).isSameInstanceAs(layer)
-    assertThat(layer.compositingStrategy).isEqualTo(CompositingStrategy.Offscreen)
+    val resharedSnapshot = requireNotNull(area.publishedSnapshot)
+    assertThat(resharedSnapshot.layer).isNotSameInstanceAs(unsharedSnapshot.layer)
+    assertThat(unsharedSnapshot.retired).isTrue()
+    assertThat(unsharedSnapshot.layer.isReleased).isTrue()
+    assertThat(resharedSnapshot.layer.compositingStrategy).isEqualTo(CompositingStrategy.Offscreen)
     assertThat(probeOutsetFixture()).isEqualTo(CLIPPED_PROBES)
     assertThat(factory.renderer.currentSnapshot()).isNotEqualTo(unshared)
   }
@@ -238,7 +252,7 @@ class HazeSourceCaptureDemandTest {
     setContent { OutsetFixture(state, HazeInputSharing.Always, outsets.value, factory) }
     waitForIdle()
     val renderer = factory.renderer
-    val layer = requireNotNull(state.areas.single().contentLayer)
+    val snapshot = requireNotNull(state.areas.single().publishedSnapshot)
     // The effect's layer reaches the source's right outset, so its input keeps those pixels.
     assertThat(probeOutsetFixture().insideRight).isEqualTo(Color.Red)
     val outsetLayerWidth = renderer.layerSize.width
@@ -246,7 +260,9 @@ class HazeSourceCaptureDemandTest {
 
     outsets.value = LayerOutsets.Zero
     waitForIdle()
-    assertThat(state.areas.single().contentLayer).isSameInstanceAs(layer)
+    val next = requireNotNull(state.areas.single().publishedSnapshot)
+    assertThat(next.layer).isNotSameInstanceAs(snapshot.layer)
+    assertThat(snapshot.layer.isReleased).isTrue()
     assertThat(probeOutsetFixture()).isEqualTo(CLIPPED_PROBES)
     assertThat(renderer.layerSize.width).isEqualTo(outsetLayerWidth - with(density) { 20.dp.toPx() })
     assertThat(renderer.currentSnapshot()).isNotEqualTo(outsetSnapshot)
@@ -406,13 +422,13 @@ class HazeSourceCaptureDemandTest {
 
     sourceWidth.value = 0.dp
     waitForIdle()
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
     assertThat(area.inputBounds).isNull()
     assertThat(probeOutsetFixture().effectBody).isEqualTo(Color.Black)
 
     sourceWidth.value = 40.dp
     waitForIdle()
-    assertThat(requireNotNull(area.contentLayer).compositingStrategy).isEqualTo(CompositingStrategy.Offscreen)
+    assertThat(requireNotNull(area.publishedSnapshot).layer.compositingStrategy).isEqualTo(CompositingStrategy.Offscreen)
     assertThat(probeOutsetFixture()).isEqualTo(CLIPPED_PROBES)
   }
 
@@ -430,14 +446,15 @@ class HazeSourceCaptureDemandTest {
     }
     waitForIdle()
     val area = state.areas.single()
-    val originalLayer = requireNotNull(area.contentLayer)
+    val originalSnapshot = requireNotNull(area.publishedSnapshot)
 
     reuseKey.intValue++
     waitForIdle()
 
     assertThat(state.areas.single()).isSameInstanceAs(area)
-    assertThat(originalLayer.isReleased).isTrue()
-    val layer = requireNotNull(area.contentLayer)
+    assertThat(originalSnapshot.retired).isTrue()
+    assertThat(originalSnapshot.layer.isReleased).isTrue()
+    val layer = requireNotNull(area.publishedSnapshot).layer
     assertThat(layer.isReleased).isFalse()
     assertThat(layer.compositingStrategy).isEqualTo(CompositingStrategy.Offscreen)
     assertThat(area.inputBounds).isNotNull()
@@ -460,7 +477,7 @@ class HazeSourceCaptureDemandTest {
       }
     }
     waitForIdle()
-    assertThat(state.areas.single().contentLayer).isNotNull()
+    assertThat(state.areas.single().publishedSnapshot).isNotNull()
     val pixels = onNodeWithTag("root").captureToImage().toPixelMap()
     assertThat(pixels[pixels.width * 3 / 5, pixels.height / 5])
       .isEqualTo(Color.Red)
@@ -536,7 +553,7 @@ class HazeSourceCaptureDemandTest {
     waitForIdle()
 
     val area = state.areas.single()
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
     assertThat(area.contentVersion).isEqualTo(0L)
     assertThat(onNodeWithTag(SOURCE_TAG).captureToImage().toPixelMap()[50, 50])
       .isEqualTo(Color.Red)
@@ -576,15 +593,15 @@ class HazeSourceCaptureDemandTest {
     }
     waitForIdle()
     val area = state.areas.single()
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
 
     showFirst.value = false
     waitForIdle()
-    assertThat(area.contentLayer).isNotNull()
+    assertThat(area.publishedSnapshot).isNotNull()
 
     showSecond.value = false
     waitForIdle()
-    assertThat(area.contentLayer).isNull()
+    assertThat(area.publishedSnapshot).isNull()
     assertThat(onNodeWithTag(SOURCE_TAG).captureToImage().toPixelMap()[50, 50])
       .isEqualTo(Color.Red)
   }
@@ -605,14 +622,14 @@ class HazeSourceCaptureDemandTest {
     waitForIdle()
     val firstArea = firstState.areas.first()
     val secondArea = secondState.areas.first()
-    assertThat(firstArea.contentLayer).isNotNull()
-    assertThat(secondArea.contentLayer).isNull()
+    assertThat(firstArea.publishedSnapshot).isNotNull()
+    assertThat(secondArea.publishedSnapshot).isNull()
 
     effectState.value = secondState
     waitForIdle()
 
-    assertThat(firstArea.contentLayer).isNull()
-    assertThat(secondArea.contentLayer).isNotNull()
+    assertThat(firstArea.publishedSnapshot).isNull()
+    assertThat(secondArea.publishedSnapshot).isNotNull()
   }
 
   @Test
@@ -629,17 +646,17 @@ class HazeSourceCaptureDemandTest {
     }
     waitForIdle()
     val activeArea = activeState.areas.single()
-    assertThat(activeArea.contentLayer).isNotNull()
+    assertThat(activeArea.publishedSnapshot).isNotNull()
 
     sourceState.value = dormantState
     waitForIdle()
     val dormantArea = dormantState.areas.single()
-    assertThat(activeArea.contentLayer).isNull()
-    assertThat(dormantArea.contentLayer).isNull()
+    assertThat(activeArea.publishedSnapshot).isNull()
+    assertThat(dormantArea.publishedSnapshot).isNull()
 
     sourceState.value = activeState
     waitForIdle()
-    assertThat(activeArea.contentLayer).isNotNull()
+    assertThat(activeArea.publishedSnapshot).isNotNull()
   }
 
   @OptIn(ExperimentalHazeApi::class)

@@ -411,7 +411,7 @@ class AndroidBackdropRendererInstrumentationTest {
       val area = state.areas.single()
       assertThat(area.captureConsumerCount, "native backdrop capture consumers").isEqualTo(0)
       assertThat(area.contentVersion, "native backdrop source records").isEqualTo(0L)
-      assertThat(area.contentLayer, "native backdrop source layer").isNull()
+      assertThat(area.publishedSnapshot, "native backdrop source snapshot").isNull()
     }
   }
 

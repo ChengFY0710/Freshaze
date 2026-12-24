@@ -157,7 +157,7 @@ class HazeInputSharingInstrumentationTest {
     update { consumerCount.intValue = 0 }
     activityScenario.onActivity {
       val area = state.areas.single()
-      assertThat(area.contentLayer, "released content layer").isNull()
+      assertThat(area.publishedSnapshot, "released content snapshot").isNull()
       assertThat(area.inputBounds, "released input bounds").isNull()
     }
     // Without an effect, the cover hides the right half and the source draws directly.
@@ -180,8 +180,8 @@ class HazeInputSharingInstrumentationTest {
 
   private fun assertLayer(expected: CompositingStrategy) {
     activityScenario.onActivity {
-      val layer = requireNotNull(state.areas.single().contentLayer) { "content layer" }
-      assertThat(layer.compositingStrategy, "content layer compositing").isEqualTo(expected)
+      val snapshot = requireNotNull(state.areas.single().publishedSnapshot) { "content snapshot" }
+      assertThat(snapshot.layer.compositingStrategy, "content layer compositing").isEqualTo(expected)
     }
   }
 

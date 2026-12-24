@@ -16,6 +16,7 @@ internal enum class HazeInvalidationReason {
   Content,
   DirtyFields,
   PreDraw,
+  SourceSnapshot,
   VisualEffect,
 }
 

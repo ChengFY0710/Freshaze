@@ -82,7 +82,7 @@ class HazeBackdropFallbackTest {
       val area = state.areas.single()
       assertThat(area.captureConsumerCount).isEqualTo(0)
       assertThat(area.contentVersion).isEqualTo(0L)
-      assertThat(area.contentLayer).isNull()
+      assertThat(area.publishedSnapshot).isNull()
       assertThat(nativeRenderer.drawCalls).isGreaterThan(0)
       assertThat(nativeRenderer.releaseCalls).isEqualTo(0)
     } finally {
