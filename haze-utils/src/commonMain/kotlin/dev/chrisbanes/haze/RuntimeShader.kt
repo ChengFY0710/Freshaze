@@ -52,6 +52,16 @@ public inline fun <T> wrapRuntimeShaderConstruction(block: () -> T): T = try {
 @InternalHazeApi
 public expect fun createRuntimeEffect(sksl: String): PlatformRuntimeEffect
 
+/**
+ * Compiles [effect]'s shader ahead of its first use on platforms which compile lazily, and does
+ * nothing where [createRuntimeEffect] already compiles eagerly.
+ *
+ * Compilation can be expensive, so prefer calling this from a background thread. Construction
+ * failures throw the same way they would on first use.
+ */
+@InternalHazeApi
+public expect fun precompileRuntimeEffect(effect: PlatformRuntimeEffect)
+
 /** Returns whether runtime-shader render effects are supported on the current platform. */
 @InternalHazeApi
 public expect fun isRuntimeShaderRenderEffectSupported(): Boolean

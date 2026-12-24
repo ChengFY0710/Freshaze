@@ -36,6 +36,12 @@ public actual fun createRuntimeEffect(sksl: String): PlatformRuntimeEffect {
   return PlatformRuntimeEffect(sksl)
 }
 
+@InternalHazeApi
+public actual fun precompileRuntimeEffect(effect: PlatformRuntimeEffect) {
+  if (!isRuntimeShaderRenderEffectSupported()) return
+  effect.sharedShader()
+}
+
 /** Returns whether the device supports Android runtime-shader render effects. */
 @ChecksSdkIntAtLeast(api = 33)
 @InternalHazeApi

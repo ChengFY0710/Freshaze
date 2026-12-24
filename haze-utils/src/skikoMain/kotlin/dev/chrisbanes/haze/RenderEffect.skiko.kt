@@ -39,6 +39,11 @@ public actual fun createRuntimeEffect(sksl: String): PlatformRuntimeEffect {
 }
 
 @InternalHazeApi
+public actual fun precompileRuntimeEffect(effect: PlatformRuntimeEffect) {
+  // Skia compiles the effect eagerly in createRuntimeEffect.
+}
+
+@InternalHazeApi
 public actual fun createShaderRenderEffect(shader: Shader, crop: Rect?): PlatformRenderEffect =
   ImageFilter.makeShader(shader.skiaShader, crop = crop?.toIRect())
 

@@ -20,6 +20,7 @@ import dev.chrisbanes.haze.Poko
 import dev.chrisbanes.haze.RuntimeShaderUniformProvider
 import dev.chrisbanes.haze.createMutableRuntimeShaderRenderEffect
 import dev.chrisbanes.haze.createRuntimeEffect
+import dev.chrisbanes.haze.precompileRuntimeEffect
 import kotlin.math.ceil
 
 internal const val GLASS_CONTENT_SHADER_NAME = "content"
@@ -273,24 +274,24 @@ internal class GlassProgram(
   private val circularOpticsSource: ((corners: GlassCornerShader, coverageOutset: Boolean) -> String)? = null,
   private val source: (corners: GlassCornerShader, coverageOutset: Boolean) -> String,
 ) {
-  private val circular by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Circular, false)) }
-  private val circularOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Circular, true)) }
-  private val continuous by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Continuous, false)) }
-  private val continuousOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Continuous, true)) }
-  private val overlapping by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Overlapping, false)) }
-  private val overlappingOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Overlapping, true)) }
-  private val curvature by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Curvature, false)) }
-  private val curvatureOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Curvature, true)) }
-  private val curvatureOverlapping by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.CurvatureOverlapping, false)) }
-  private val curvatureOverlappingOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.CurvatureOverlapping, true)) }
-  private val circularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Continuous, false)) }
-  private val circularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Continuous, true)) }
-  private val overlappingCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Overlapping, false)) }
-  private val overlappingCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Overlapping, true)) }
-  private val curvatureCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Curvature, false)) }
-  private val curvatureCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Curvature, true)) }
-  private val curvatureOverlappingCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.CurvatureOverlapping, false)) }
-  private val curvatureOverlappingCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.CurvatureOverlapping, true)) }
+  private val circular by lazy { createRuntimeEffect(source(GlassCornerShader.Circular, false)) }
+  private val circularOutset by lazy { createRuntimeEffect(source(GlassCornerShader.Circular, true)) }
+  private val continuous by lazy { createRuntimeEffect(source(GlassCornerShader.Continuous, false)) }
+  private val continuousOutset by lazy { createRuntimeEffect(source(GlassCornerShader.Continuous, true)) }
+  private val overlapping by lazy { createRuntimeEffect(source(GlassCornerShader.Overlapping, false)) }
+  private val overlappingOutset by lazy { createRuntimeEffect(source(GlassCornerShader.Overlapping, true)) }
+  private val curvature by lazy { createRuntimeEffect(source(GlassCornerShader.Curvature, false)) }
+  private val curvatureOutset by lazy { createRuntimeEffect(source(GlassCornerShader.Curvature, true)) }
+  private val curvatureOverlapping by lazy { createRuntimeEffect(source(GlassCornerShader.CurvatureOverlapping, false)) }
+  private val curvatureOverlappingOutset by lazy { createRuntimeEffect(source(GlassCornerShader.CurvatureOverlapping, true)) }
+  private val circularOptics by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Continuous, false)) }
+  private val circularOpticsOutset by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Continuous, true)) }
+  private val overlappingCircularOptics by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Overlapping, false)) }
+  private val overlappingCircularOpticsOutset by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Overlapping, true)) }
+  private val curvatureCircularOptics by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Curvature, false)) }
+  private val curvatureCircularOpticsOutset by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Curvature, true)) }
+  private val curvatureOverlappingCircularOptics by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.CurvatureOverlapping, false)) }
+  private val curvatureOverlappingCircularOpticsOutset by lazy { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.CurvatureOverlapping, true)) }
 
   operator fun get(
     corners: GlassCornerShader,
@@ -330,13 +331,21 @@ private fun fusedProgram(interactionOptics: Boolean = false, sharpDetail: Boolea
 
 /** A blur pass's variants, each compiled on first use; only pixel-aligned surfaces clamp taps to their material. */
 private class GlassBlurProgram(private val progressive: Boolean) {
-  private val effects = arrayOfNulls<PlatformRuntimeEffect>(4)
+  private val effects = Array(4) { index ->
+    lazy {
+      createRuntimeEffect(
+        GlassShaders.buildBlur(
+          horizontal = index and 1 != 0,
+          progressive = progressive,
+          clampToMaterial = index and 2 != 0,
+        ),
+      )
+    }
+  }
 
   operator fun get(horizontal: Boolean, clampToMaterial: Boolean): PlatformRuntimeEffect {
     val index = (if (horizontal) 1 else 0) + (if (clampToMaterial) 2 else 0)
-    return effects[index] ?: createRuntimeEffect(
-      GlassShaders.buildBlur(horizontal = horizontal, progressive = progressive, clampToMaterial = clampToMaterial),
-    ).also { effects[index] = it }
+    return effects[index].value
   }
 }
 
@@ -390,6 +399,35 @@ private val GLASS_MERGED_REFRACTION_DETAIL_EFFECT = GlassProgram({ corners, outs
 private val GLASS_MERGED_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(coverageOnly = true, merged = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
 private val GLASS_MERGED_RIM_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildRim(merged = true, continuous = corners.isLegacyContinuous, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
 internal val GLASS_MERGED_INTERACTION_LIGHTING_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildInteractionLighting(merged = true, continuous = corners.isLegacyContinuous, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+
+/** Compiles the default (no refraction detail) fused program for [cornerShader] ahead of first use. */
+internal fun prewarmGlassFusedProgram(
+  cornerShader: GlassCornerShader,
+  coverageOutset: Boolean,
+  circularOptics: Boolean,
+) {
+  runCatchingGlassRim {
+    precompileRuntimeEffect(GLASS_NO_DETAIL_FUSED_EFFECT[cornerShader, coverageOutset, circularOptics])
+  }
+}
+
+/** Compiles the rim program for [cornerShader] ahead of first use. */
+internal fun prewarmGlassRimProgram(cornerShader: GlassCornerShader) {
+  runCatchingGlassRim {
+    precompileRuntimeEffect(GLASS_RIM_EFFECT[cornerShader])
+  }
+}
+
+/** Compiles both non-progressive blur passes, for clamped and unclamped taps, ahead of first use. */
+internal fun prewarmGlassBlurPrograms() {
+  for (horizontal in booleanArrayOf(true, false)) {
+    for (clampToMaterial in booleanArrayOf(true, false)) {
+      runCatchingGlassRim {
+        precompileRuntimeEffect(GLASS_BLUR_EFFECT[horizontal, clampToMaterial])
+      }
+    }
+  }
+}
 
 private val ResolvedRefractionProfile.uniformValue: Float
   get() = when (this) {

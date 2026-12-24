@@ -66,7 +66,8 @@ internal inline fun <T> runCatchingGlassRim(block: () -> T): Result<T> =
 
 /**
  * Compiles a direct-draw program at most once per process. A failed compile is remembered as `null`
- * instead of being retried by every delegate. Callers read it on the UI thread, hence no locking.
+ * instead of being retried by every delegate. Synchronized so background prewarming and the UI
+ * thread can touch a program concurrently without compiling it twice.
  */
 internal fun <T : Any> lazyGlassProgram(compile: () -> T): Lazy<T?> =
-  lazy(LazyThreadSafetyMode.NONE) { runCatchingGlassRim(compile).getOrNull() }
+  lazy(LazyThreadSafetyMode.SYNCHRONIZED) { runCatchingGlassRim(compile).getOrNull() }

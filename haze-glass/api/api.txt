@@ -168,6 +168,10 @@ package dev.chrisbanes.haze.glass {
     enum_constant public static final dev.chrisbanes.haze.glass.GlassReducedMotionPolicy System;
   }
 
+  public final class GlassShaderWarmupKt {
+    method public static void prewarmGlassShaders(optional dev.chrisbanes.haze.HazePerformanceMode performanceMode);
+  }
+
   @androidx.compose.runtime.Immutable public sealed nonexhaustive interface GlassStyle {
     method public default infix dev.chrisbanes.haze.glass.GlassStyle then(dev.chrisbanes.haze.glass.GlassStyle other);
     method public default dev.chrisbanes.haze.glass.GlassStyle then(kotlin.jvm.functions.Function1<? super dev.chrisbanes.haze.glass.GlassStyleScope,kotlin.Unit> block);
