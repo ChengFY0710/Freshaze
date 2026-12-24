@@ -68,6 +68,8 @@ internal actual fun createGlassRimBrushProvider(merged: Boolean, corners: GlassC
     GlassCornerShader.Circular -> if (merged) GlassDirectDrawPrograms.mergedRim else GlassDirectDrawPrograms.rim
     GlassCornerShader.Continuous -> if (merged) GlassDirectDrawPrograms.continuousMergedRim else GlassDirectDrawPrograms.continuousRim
     GlassCornerShader.Overlapping -> if (merged) GlassDirectDrawPrograms.overlappingMergedRim else GlassDirectDrawPrograms.overlappingRim
+    GlassCornerShader.Curvature -> if (merged) GlassDirectDrawPrograms.curvatureMergedRim else GlassDirectDrawPrograms.curvatureRim
+    GlassCornerShader.CurvatureOverlapping -> if (merged) GlassDirectDrawPrograms.curvatureOverlappingMergedRim else GlassDirectDrawPrograms.curvatureOverlappingRim
   }?.let { AndroidGlassRimBrushProvider(it.shader, it.brush) }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -92,6 +94,8 @@ internal actual fun createGlassMergedBackgroundShaderProvider(
     GlassCornerShader.Circular -> GlassDirectDrawPrograms.mergedBackground
     GlassCornerShader.Continuous -> GlassDirectDrawPrograms.continuousMergedBackground
     GlassCornerShader.Overlapping -> GlassDirectDrawPrograms.overlappingMergedBackground
+    GlassCornerShader.Curvature -> GlassDirectDrawPrograms.curvatureMergedBackground
+    GlassCornerShader.CurvatureOverlapping -> GlassDirectDrawPrograms.curvatureOverlappingMergedBackground
   }?.let(::AndroidGlassMergedBackgroundShaderProvider)
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -138,6 +142,24 @@ private object GlassDirectDrawPrograms {
   }
   val overlappingMergedBackground by lazyGlassProgram {
     RuntimeShader(GlassShaders.buildMergedBackground(continuous = true, overlapping = true))
+  }
+  val curvatureRim by lazyGlassProgram {
+    GlassRimProgram(RuntimeShader(GlassShaders.buildRim(merged = false, curvature = true)))
+  }
+  val curvatureMergedRim by lazyGlassProgram {
+    GlassRimProgram(RuntimeShader(GlassShaders.buildRim(merged = true, curvature = true)))
+  }
+  val curvatureMergedBackground by lazyGlassProgram {
+    RuntimeShader(GlassShaders.buildMergedBackground(curvature = true))
+  }
+  val curvatureOverlappingRim by lazyGlassProgram {
+    GlassRimProgram(RuntimeShader(GlassShaders.buildRim(merged = false, overlapping = true, curvature = true)))
+  }
+  val curvatureOverlappingMergedRim by lazyGlassProgram {
+    GlassRimProgram(RuntimeShader(GlassShaders.buildRim(merged = true, overlapping = true, curvature = true)))
+  }
+  val curvatureOverlappingMergedBackground by lazyGlassProgram {
+    RuntimeShader(GlassShaders.buildMergedBackground(overlapping = true, curvature = true))
   }
 }
 

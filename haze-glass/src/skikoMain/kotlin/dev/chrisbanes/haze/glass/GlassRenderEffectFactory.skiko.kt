@@ -54,12 +54,32 @@ private val GlassOverlappingMergedRimEffect by lazyGlassProgram {
 private val GlassOverlappingMergedBackgroundEffect by lazyGlassProgram {
   RuntimeEffect.makeForShader(GlassShaders.buildMergedBackground(continuous = true, overlapping = true))
 }
+private val GlassCurvatureRimEffect by lazyGlassProgram {
+  RuntimeEffect.makeForShader(GlassShaders.buildRim(merged = false, curvature = true))
+}
+private val GlassCurvatureMergedRimEffect by lazyGlassProgram {
+  RuntimeEffect.makeForShader(GlassShaders.buildRim(merged = true, curvature = true))
+}
+private val GlassCurvatureMergedBackgroundEffect by lazyGlassProgram {
+  RuntimeEffect.makeForShader(GlassShaders.buildMergedBackground(curvature = true))
+}
+private val GlassCurvatureOverlappingRimEffect by lazyGlassProgram {
+  RuntimeEffect.makeForShader(GlassShaders.buildRim(merged = false, overlapping = true, curvature = true))
+}
+private val GlassCurvatureOverlappingMergedRimEffect by lazyGlassProgram {
+  RuntimeEffect.makeForShader(GlassShaders.buildRim(merged = true, overlapping = true, curvature = true))
+}
+private val GlassCurvatureOverlappingMergedBackgroundEffect by lazyGlassProgram {
+  RuntimeEffect.makeForShader(GlassShaders.buildMergedBackground(overlapping = true, curvature = true))
+}
 
 internal actual fun createGlassRimBrushProvider(merged: Boolean, corners: GlassCornerShader): GlassRimBrushProvider? {
   val effect = when (corners) {
     GlassCornerShader.Circular -> if (merged) GlassMergedRimEffect else GlassRimEffect
     GlassCornerShader.Continuous -> if (merged) GlassContinuousMergedRimEffect else GlassContinuousRimEffect
     GlassCornerShader.Overlapping -> if (merged) GlassOverlappingMergedRimEffect else GlassOverlappingRimEffect
+    GlassCornerShader.Curvature -> if (merged) GlassCurvatureMergedRimEffect else GlassCurvatureRimEffect
+    GlassCornerShader.CurvatureOverlapping -> if (merged) GlassCurvatureOverlappingMergedRimEffect else GlassCurvatureOverlappingRimEffect
   } ?: return null
   return runCatchingGlassRim { SkiaGlassRimBrushProvider(effect) }.getOrNull()
 }
@@ -89,6 +109,8 @@ internal actual fun createGlassMergedBackgroundShaderProvider(
     GlassCornerShader.Circular -> GlassMergedBackgroundEffect
     GlassCornerShader.Continuous -> GlassContinuousMergedBackgroundEffect
     GlassCornerShader.Overlapping -> GlassOverlappingMergedBackgroundEffect
+    GlassCornerShader.Curvature -> GlassCurvatureMergedBackgroundEffect
+    GlassCornerShader.CurvatureOverlapping -> GlassCurvatureOverlappingMergedBackgroundEffect
   } ?: return null
   return runCatchingGlassRim { SkiaGlassMergedBackgroundShaderProvider(effect) }.getOrNull()
 }

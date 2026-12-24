@@ -231,9 +231,10 @@ public annotation class GlassStyleDsl
  * [shape] corner radii are treated as zero, so animation overshoot never throws. Calling a
  * function again writes a later value which takes precedence.
  *
- * [shape] accepts [RoundedCornerShape] and [ContinuousRoundedCornerShape]. Glass derives its
- * surface geometry from corner radii and smoothing, so `PolygonShape` and `MorphPolygonShape`
- * cannot be used as Glass shapes. Use `Modifier.clip` on child content for a polygon clip.
+ * [shape] accepts [RoundedCornerShape], [ContinuousRoundedCornerShape] and
+ * [ContinuousCurvatureShape]. Glass derives its surface geometry from corner radii and smoothing,
+ * so `PolygonShape` and `MorphPolygonShape` cannot be used as Glass shapes. Use `Modifier.clip` on
+ * child content for a polygon clip.
  */
 @GlassStyleDsl
 public class GlassStyleScope internal constructor(
@@ -304,7 +305,7 @@ public class GlassStyleScope internal constructor(
    * write a shape, so an authored shape is kept whether it is written before or after them.
    */
   public fun shape(shape: RoundedCornerShape) {
-    values.shape = shape
+    values.shape = GlassStyleShape.Legacy(shape)
   }
 
   /**
@@ -315,7 +316,19 @@ public class GlassStyleScope internal constructor(
    * `Modifier.border` to match the Glass silhouette.
    */
   public fun shape(shape: ContinuousRoundedCornerShape) {
-    values.shape = shape
+    values.shape = GlassStyleShape.Legacy(shape)
+  }
+
+  /**
+   * Sets the rounded boundary used for refraction and masking to a [ContinuousCurvatureShape].
+   *
+   * Glass draws the shape's exact kyant shapes corner curves: masking, refraction, lighting and the
+   * rim share the outline that [ContinuousCurvatureShape.createOutline] returns, so it coincides
+   * with a kyant shapes shape of the same size, radii and style. Pass the same shape to
+   * `Modifier.clip` or `Modifier.border` to match the Glass silhouette.
+   */
+  public fun shape(shape: ContinuousCurvatureShape) {
+    values.shape = GlassStyleShape.Curvature(shape)
   }
 
   /**
@@ -581,9 +594,19 @@ private fun validateLightPositionBiases(horizontalBias: Float, verticalBias: Flo
   requireFinite("lightPosition.verticalBias", verticalBias)
 }
 
+/**
+ * An authored Glass boundary: a legacy Compose shape (its corners resolved through
+ * [CornerBasedShape]), or a [ContinuousCurvatureShape] whose exact kyant geometry Glass renders.
+ */
+internal sealed interface GlassStyleShape {
+  data class Legacy(val shape: CornerBasedShape) : GlassStyleShape
+
+  data class Curvature(val shape: ContinuousCurvatureShape) : GlassStyleShape
+}
+
 @Poko
 internal class GlassStyleValues(
-  var shape: CornerBasedShape = GlassDefaults.continuousShape,
+  var shape: GlassStyleShape = GlassStyleShape.Legacy(GlassDefaults.continuousShape),
   var optics: GlassOptics = GlassOptics.regular,
   var specularIntensity: Float = GlassDefaults.specularIntensity,
   var edgeShadow: Color = GlassDefaults.edgeShadow,

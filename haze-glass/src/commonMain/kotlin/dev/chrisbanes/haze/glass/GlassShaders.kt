@@ -17,6 +17,7 @@ internal object GlassShaders {
     continuous: Boolean = false,
     coverageOutset: Boolean = false,
     overlapping: Boolean = false,
+    curvature: Boolean = false,
   ): String = """
     uniform shader content;
     uniform float2 sampleSize;
@@ -30,7 +31,7 @@ internal object GlassShaders {
     uniform float refractionHeight;
     uniform float edgeRefractionWidth;
     uniform float chromaticAberrationStrength;
-    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}
+    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}${ifCurvatureSingle(curvature, merged, "\n    uniform float4 cornerCurves[16];")}
     layout(color) uniform vec4 tintColor;
     // Declared as float because AGSL does not support int uniforms.
     uniform float surfaceProfile;
@@ -71,9 +72,9 @@ internal object GlassShaders {
       return clamp(coord, vec2(0.0), materialSize);
     }
 
-    ${sdfHelpers(continuous, overlapping)}${mergedShapeHelpers(merged, continuous, tint = true)}${if (merged) MERGED_OPTICAL_HELPERS else ""}
+    ${sdfHelpers(continuous, overlapping, curvature, merged)}${mergedShapeHelpers(merged, continuous, tint = true, overlapping = overlapping, curvature = curvature)}${if (merged) MERGED_OPTICAL_HELPERS else ""}
 
-    ${surfaceAndDisplacementHelpers(merged, continuous, overlapping)}
+    ${surfaceAndDisplacementHelpers(merged, continuous, overlapping, curvature)}
 
     ${if (interactionOptics) interactionFalloffHelper() else ""}
 
@@ -81,7 +82,7 @@ internal object GlassShaders {
       return content.eval(clampSample(coord));
     }
 
-    ${opticalHelpers(merged, continuous)}
+    ${opticalHelpers(merged, continuous, curvature)}
 
     vec4 main(vec2 coord) {
       vec2 localCoord = materialCoord(coord);
@@ -224,6 +225,11 @@ internal object GlassShaders {
    * `cornerRadii`, `cornerExponents`, `memberRadii` and `memberCornerExponents` keep their
    * continuous meaning and the circular radii arrive as `circularCornerRadii` and
    * `memberCircularRadii`.
+   *
+   * For [curvature] corners the silhouette is kyant shapes' exact continuous-curvature corner,
+   * carried by `cornerCurves` (or `memberCornerCurves`, `memberCornerKinds` and
+   * `memberCornerExponents` for a merged field), while refraction, lighting and detail keep the
+   * circular radii `cornerRadii` and `memberRadii` hold here.
    */
   fun buildFusedWithCircularOptics(
     interactionOptics: Boolean = false,
@@ -231,12 +237,16 @@ internal object GlassShaders {
     merged: Boolean = false,
     coverageOutset: Boolean = false,
     overlapping: Boolean = false,
+    curvature: Boolean = false,
   ): String = withCircularOptics(
     buildFused(interactionOptics, sharpDetail, merged, continuous = false, coverageOutset = coverageOutset),
     merged,
     overlapping,
+    curvature,
     if (merged) {
       listOf("memberDistancesAtCoord = memberDistances(localCoord);" to "memberDistancesAtCoord = silhouetteMemberDistances(localCoord);")
+    } else if (curvature) {
+      listOf(CIRCULAR_OUTPUT_SD to CURVATURE_SILHOUETTE_OUTPUT_SD)
     } else {
       listOf(CIRCULAR_OUTPUT_SD to SILHOUETTE_OUTPUT_SD)
     },
@@ -253,16 +263,20 @@ internal object GlassShaders {
     merged: Boolean = false,
     coverageOutset: Boolean = false,
     overlapping: Boolean = false,
+    curvature: Boolean = false,
   ): String = withCircularOptics(
     buildRefractionDetail(interactive, coverageOnly = false, merged = merged, continuous = false, coverageOutset = coverageOutset),
     merged,
     overlapping,
+    curvature,
     if (merged) {
       listOf(
         "float outputSd = shapeSd(localCoord);" to
           "vec4 silhouetteDistances = silhouetteMemberDistances(localCoord);\n      float outputSd = shapeSdFromDistances(silhouetteDistances);",
         "vec4 w = memberWeights(localCoord);" to "vec4 w = memberWeightsFromDistances(silhouetteDistances);",
       )
+    } else if (curvature) {
+      listOf(CIRCULAR_OUTPUT_SD to CURVATURE_SILHOUETTE_OUTPUT_SD)
     } else {
       listOf(CIRCULAR_OUTPUT_SD to SILHOUETTE_OUTPUT_SD)
     },
@@ -270,21 +284,31 @@ internal object GlassShaders {
 
   private const val CIRCULAR_OUTPUT_SD = "float outputSd = sdRoundedRect(localCoord, materialSize, circularCornerRadii);"
   private const val SILHOUETTE_OUTPUT_SD = "float outputSd = silhouetteSd(localCoord, materialSize, cornerRadii, cornerExponents);"
+  private const val CURVATURE_SILHOUETTE_OUTPUT_SD = "float outputSd = silhouetteSd(localCoord, materialSize, cornerRadii);"
 
   /** Renames a circular program's corner uniforms and swaps each replacement's distance for the continuous silhouette's. */
-  private fun withCircularOptics(source: String, merged: Boolean, overlapping: Boolean, replacements: List<Pair<String, String>>): String {
+  private fun withCircularOptics(
+    source: String,
+    merged: Boolean,
+    overlapping: Boolean,
+    curvature: Boolean,
+    replacements: List<Pair<String, String>>,
+  ): String {
     var circular = source.replace("cornerRadii", "circularCornerRadii").replace("memberRadii", "memberCircularRadii")
-    val silhouetteSd = (if (overlapping) OVERLAPPING_SD_ROUNDED_RECT else CONTINUOUS_SD_ROUNDED_RECT)
-      .substringAfter("vec2 cornerNormal")
-      .substringAfter("}\n")
-      .replace("roundedCornerSd(", "silhouetteCornerSd(")
-      .replace("sdRoundedRect(", "silhouetteSd(")
-    // Android rejects setting an undeclared uniform, and the continuous setters upload these.
-    val silhouette = """
+    val silhouette = if (curvature) {
+      curvatureSilhouette(merged)
+    } else {
+      val silhouetteSd = (if (overlapping) OVERLAPPING_SD_ROUNDED_RECT else CONTINUOUS_SD_ROUNDED_RECT)
+        .substringAfter("vec2 cornerNormal")
+        .substringAfter("}\n")
+        .replace("roundedCornerSd(", "silhouetteCornerSd(")
+        .replace("sdRoundedRect(", "silhouetteSd(")
+      // Android rejects setting an undeclared uniform, and the continuous setters upload these.
+      """
     uniform vec4 cornerRadii;
     uniform vec4 cornerExponents;
     """ + if (merged) {
-      """
+        """
     uniform float4 memberRadii[4];
     uniform float4 memberCornerExponents[4];
     $silhouetteSd
@@ -298,8 +322,9 @@ internal object GlassShaders {
       return d;
     }
       """
-    } else {
-      silhouetteSd
+      } else {
+        silhouetteSd
+      }
     }
     for ((from, to) in replacements + ("vec4 main(vec2 coord)" to "$silhouette\n    vec4 main(vec2 coord)")) {
       check(circular.split(from).size == 2) { "expected one '$from'" }
@@ -366,6 +391,7 @@ internal object GlassShaders {
     continuous: Boolean = false,
     coverageOutset: Boolean = false,
     overlapping: Boolean = false,
+    curvature: Boolean = false,
   ): String = """
     uniform shader content;
     uniform float2 sampleSize;
@@ -379,7 +405,7 @@ internal object GlassShaders {
     uniform float refractionHeight;
     uniform float edgeRefractionWidth;
     uniform float chromaticAberrationStrength;
-    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}
+    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}${ifCurvatureSingle(curvature, merged, "\n    uniform float4 cornerCurves[16];")}
     layout(color) uniform vec4 tintColor;
     // Declared as float because AGSL does not support int uniforms.
     uniform float surfaceProfile;
@@ -403,9 +429,9 @@ internal object GlassShaders {
       return clamp(coord, vec2(0.0), materialSize);
     }
 
-    ${sdfHelpers(continuous, overlapping)}${mergedShapeHelpers(merged, continuous, tint = true)}${if (merged) MERGED_OPTICAL_HELPERS else ""}
+    ${sdfHelpers(continuous, overlapping, curvature, merged)}${mergedShapeHelpers(merged, continuous, tint = true, overlapping = overlapping, curvature = curvature)}${if (merged) MERGED_OPTICAL_HELPERS else ""}
 
-    ${surfaceAndDisplacementHelpers(merged, continuous, overlapping)}
+    ${surfaceAndDisplacementHelpers(merged, continuous, overlapping, curvature)}
 
     ${if (interactive) interactionFalloffHelper() else ""}
 
@@ -413,7 +439,7 @@ internal object GlassShaders {
       return content.eval(clampSample(coord));
     }
 
-    ${opticalHelpers(merged, continuous)}
+    ${opticalHelpers(merged, continuous, curvature)}
 
     vec4 main(vec2 coord) {
       vec2 localCoord = materialCoord(coord);
@@ -526,6 +552,7 @@ internal object GlassShaders {
     continuous: Boolean = false,
     coverageOutset: Boolean = false,
     overlapping: Boolean = false,
+    curvature: Boolean = false,
   ): String = """
     uniform shader content;
     uniform float2 sampleSize;
@@ -537,7 +564,7 @@ internal object GlassShaders {
     uniform float edgeSoftness;
     uniform float refractionHeight;
     uniform float edgeRefractionWidth;
-    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}
+    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}${ifCurvatureSingle(curvature, merged, "\n    uniform float4 cornerCurves[16];")}
     // Declared as float because AGSL does not support int uniforms.
     uniform float surfaceProfile;
     uniform float refractionScale;
@@ -558,9 +585,9 @@ internal object GlassShaders {
     """
   }}
 
-    ${sdfHelpers(continuous, overlapping)}${mergedShapeHelpers(merged, continuous)}${if (merged) MERGED_OPTICAL_HELPERS else ""}
+    ${sdfHelpers(continuous, overlapping, curvature, merged)}${mergedShapeHelpers(merged, continuous, overlapping = overlapping, curvature = curvature)}${if (merged) MERGED_OPTICAL_HELPERS else ""}
 
-    ${surfaceAndDisplacementHelpers(merged, continuous, overlapping)}
+    ${surfaceAndDisplacementHelpers(merged, continuous, overlapping, curvature)}
 
     ${if (interactive) interactionFalloffHelper() else ""}
 
@@ -634,15 +661,20 @@ internal object GlassShaders {
     }
   """
 
-  fun buildInteractionLighting(merged: Boolean = false, continuous: Boolean = false, overlapping: Boolean = false): String = """
+  fun buildInteractionLighting(
+    merged: Boolean = false,
+    continuous: Boolean = false,
+    overlapping: Boolean = false,
+    curvature: Boolean = false,
+  ): String = """
     uniform shader content;
     uniform float2 materialOrigin;
     uniform float2 materialSize;
-    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}
+    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}${ifCurvatureSingle(curvature, merged, "\n    uniform float4 cornerCurves[16];")}
     uniform float edgeSoftness;
     ${if (merged) "" else interactionUniforms(includeRefraction = false, includeWhitePoint = false, includeLighting = true)}
 
-    ${sdfHelpers(continuous, overlapping)}${if (merged) mergedFieldHelpers(continuous) + MERGED_LIGHTING_HELPERS else ""}
+    ${sdfHelpers(continuous, overlapping, curvature, merged)}${if (merged) mergedFieldHelpers(continuous, overlapping, curvature) + MERGED_LIGHTING_HELPERS else ""}
 
     ${if (merged) "" else interactionFalloffHelper()}
 
@@ -676,13 +708,18 @@ internal object GlassShaders {
     }
   """
 
-  fun buildRim(merged: Boolean = false, continuous: Boolean = false, overlapping: Boolean = false): String = """
+  fun buildRim(
+    merged: Boolean = false,
+    continuous: Boolean = false,
+    overlapping: Boolean = false,
+    curvature: Boolean = false,
+  ): String = """
     uniform shader content;
     uniform float2 sampleSize;
     uniform float2 materialOrigin;
     uniform float2 materialSize;
     uniform float sampleStep;
-    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}
+    uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}${ifCurvatureSingle(curvature, merged, "\n    uniform float4 cornerCurves[16];")}
     uniform float specularIntensity;
     layout(color) uniform vec4 edgeShadow;
     uniform float specularExponent;
@@ -702,7 +739,7 @@ internal object GlassShaders {
       return clamp(coord, vec2(0.0), materialSize);
     }
 
-    ${sdfShapeHelpers(continuous, overlapping)}${mergedShapeHelpers(merged, continuous)}
+    ${sdfShapeHelpers(continuous, overlapping, curvature, merged)}${mergedShapeHelpers(merged, continuous, overlapping = overlapping, curvature = curvature)}
 
     float materialSdf(vec2 localCoord) {
       return ${shapeSd(merged, "localCoord", continuous)};
@@ -798,15 +835,19 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
 """
 
   /** Fills the source with each merged member's background colour, blended across bridges. */
-  fun buildMergedBackground(continuous: Boolean = false, overlapping: Boolean = false): String = """
+  fun buildMergedBackground(
+    continuous: Boolean = false,
+    overlapping: Boolean = false,
+    curvature: Boolean = false,
+  ): String = """
     uniform float2 materialOrigin;
     layout(color) uniform vec4 memberBackground0;
     layout(color) uniform vec4 memberBackground1;
     layout(color) uniform vec4 memberBackground2;
     layout(color) uniform vec4 memberBackground3;
 
-    ${sdfShapeHelpers(continuous, overlapping)}
-    ${mergedFieldHelpers(continuous)}
+    ${sdfShapeHelpers(continuous, overlapping, curvature, merged = true)}
+    ${mergedFieldHelpers(continuous, overlapping, curvature)}
 
     vec4 main(vec2 coord) {
       vec4 color = blendMemberColors(
@@ -820,10 +861,10 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
     }
   """
 
-  private fun sdfHelpers(continuous: Boolean, overlapping: Boolean): String = """
-    ${sdfShapeHelpers(continuous, overlapping)}
+  private fun sdfHelpers(continuous: Boolean, overlapping: Boolean, curvature: Boolean, merged: Boolean): String = """
+    ${sdfShapeHelpers(continuous, overlapping, curvature, merged)}
 
-    ${sdfGradientHelpers(continuous, overlapping)}
+    ${sdfGradientHelpers(continuous, overlapping, curvature, merged)}
   """
 
   // A surface covering its node-bound edges extends coverage past the material by a fixed outset
@@ -874,7 +915,41 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
     SampleClamp.Sample -> "clamp(coord, vec2(0.5), sampleSize - vec2(0.5))"
   }
 
-  private fun sdfShapeHelpers(continuous: Boolean, overlapping: Boolean): String = """
+  private fun sdfShapeHelpers(continuous: Boolean, overlapping: Boolean, curvature: Boolean, merged: Boolean): String {
+    if (curvature) {
+      // Curvature helpers normalize distance and gradient with `safeNormalize`, so it comes before
+      // them. A merged curvature field's members carry their own corners, so its shape helpers are
+      // emitted with the merged field; a single surface's SDF reads the global corner uniforms.
+      return """
+    float shapeCoverage(float sd, float pixelWidth) {
+      // Pixel coverage is independent of the authored optical edge softness and density.
+      // sampleStep is two physical pixels expressed in the current working coordinates.
+      // Keep the transition inside the existing silhouette, including caller-applied clips.
+      return clamp(-sd / max(pixelWidth, 0.0001), 0.0, 1.0);
+    }
+
+    float smootherstep(float x) {
+      float t = clamp(x, 0.0, 1.0);
+      return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    }
+
+    float sdRectangle(vec2 localCoord, vec2 size) {
+      vec2 halfSize = size * 0.5;
+      vec2 edgeDistance = abs(localCoord - halfSize) - halfSize;
+      float outside = length(max(edgeDistance, 0.0));
+      float inside = min(max(edgeDistance.x, edgeDistance.y), 0.0);
+      return outside + inside;
+    }
+
+    vec2 safeNormalize(vec2 value, vec2 fallback) {
+      float len = length(value);
+      return len > 0.0001 ? value / len : fallback;
+    }
+
+    ${if (merged) "" else curvatureSdRoundedRect(overlapping)}
+  """
+    }
+    return """
     float shapeCoverage(float sd, float pixelWidth) {
       // Pixel coverage is independent of the authored optical edge softness and density.
       // sampleStep is two physical pixels expressed in the current working coordinates.
@@ -896,18 +971,19 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
     }
 
     ${when {
-    overlapping -> OVERLAPPING_SD_ROUNDED_RECT
-    continuous -> CONTINUOUS_SD_ROUNDED_RECT
-    else -> CIRCULAR_SD_ROUNDED_RECT
-  }}
+      overlapping -> OVERLAPPING_SD_ROUNDED_RECT
+      continuous -> CONTINUOUS_SD_ROUNDED_RECT
+      else -> CIRCULAR_SD_ROUNDED_RECT
+    }}
 
     vec2 safeNormalize(vec2 value, vec2 fallback) {
       float len = length(value);
       return len > 0.0001 ? value / len : fallback;
     }
   """
+  }
 
-  private fun sdfGradientHelpers(continuous: Boolean, overlapping: Boolean): String = """
+  private fun sdfGradientHelpers(continuous: Boolean, overlapping: Boolean, curvature: Boolean, merged: Boolean): String = """
     vec4 reversedSmootherstep(vec4 t) {
       t = clamp(t, 0.0, 1.0);
       return vec4(1.0) - t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
@@ -932,12 +1008,17 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
         max(totalWeight, 0.0001);
     }
 
-    ${if (continuous) continuousGradient(overlapping) else CIRCULAR_GRAD_SD_ROUNDED_RECT}
+    ${when {
+    curvature && !merged -> curvatureGradientHelpers()
+    curvature -> ""
+    continuous -> continuousGradient(overlapping)
+    else -> CIRCULAR_GRAD_SD_ROUNDED_RECT
+  }}
 
   """
 
-  private fun surfaceAndDisplacementHelpers(merged: Boolean, continuous: Boolean, overlapping: Boolean): String = """
-    float circleMap(float x) {
+  private fun surfaceAndDisplacementHelpers(merged: Boolean, continuous: Boolean, overlapping: Boolean, curvature: Boolean): String = """
+    ${if (curvature && merged) curvatureMemberStandaloneGradients() + "\n    " else ""}float circleMap(float x) {
       return 1.0 - sqrt(max(0.0, 1.0 - x * x));
     }
 
@@ -1001,11 +1082,7 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
       return surfaceHeightFromDistance(distance, refractionHeight);
     }
 
-    float rectSurfaceHeight(vec2 p, vec2 size, vec4 radii, ${ifContinuous(continuous, "vec4 exponents, ")}float height, float weight) {
-      if (weight >= 1.0) return surfaceHeightFromDistance(domeDistance(p, size, height), height);
-      float sd = sdRoundedRect(p, size, radii${ifContinuous(continuous, ", exponents")});
-      return surfaceHeightFromDistance(opticalDistance(p, sd, weight, size, height), height);
-    }
+    ${rectSurfaceHeightHelper(merged, continuous, curvature)}
 
     float surfaceHeight(vec2 p, float weight) {
       if (weight >= 1.0) return surfaceHeightFromOpticalDistance(domeDistance(p, materialSize, refractionHeight));
@@ -1017,14 +1094,7 @@ ${if (merged) MERGED_STATIC_SPECULAR else STATIC_SPECULAR}
       return clamp(surfaceHeightFromOpticalDistance(distance) / max(refractionHeight, 0.0001), -1.0, 1.0);
     }
 
-    vec2 rectOpticalGradient(vec2 p, vec2 size, vec4 radii, ${ifContinuous(continuous, "vec4 exponents, ")}float height, float weight) {
-      vec2 normalized = normalizedMaterialCoord(p, size);
-      vec2 squared = normalized * normalized;
-      vec2 dome = vec2(normalized.x * (1.0 - squared.y), normalized.y * (1.0 - squared.x));
-      if (weight >= 1.0) return dome;
-      vec2 boundary = gradSdRoundedRect(p, size, radii, ${ifContinuous(continuous, "exponents, ")}max(height, 1.0));
-      return mix(boundary, dome, weight);
-    }
+    ${rectOpticalGradientHelper(merged, continuous, curvature)}
 
 ${if (sharesFieldGradient(merged, continuous)) SHARED_SHAPE_GRADIENT else ""}    vec2 opticalSurfaceGradient(vec2 p, float weight${sharedGradientArgument(merged, continuous, declaration = true)}) {
       return ${if (sharesFieldGradient(merged, continuous)) "sharedShapeGradient(p, fieldGradient)" else if (merged) "shapeGradient(p)" else "rectOpticalGradient(p, materialSize, cornerRadii, ${ifContinuous(continuous, "cornerExponents, ")}refractionHeight, weight)"};
@@ -1051,14 +1121,16 @@ ${if (sharesFieldGradient(merged, continuous)) SHARED_SHAPE_GRADIENT else ""}   
     }
 
     ${when {
+    curvature && !merged -> CURVATURE_EDGE_REFRACTION_GRADIENT
+    curvature -> ""
     overlapping -> OVERLAPPING_EDGE_REFRACTION_GRADIENT
     continuous -> CONTINUOUS_EDGE_REFRACTION_GRADIENT
     else -> CIRCULAR_EDGE_REFRACTION_GRADIENT
   }}
 
-    ${if (merged) mergedRefractionGradient(continuous) else ""}${evaluateRefraction(merged, continuous)}${standaloneRefraction(merged, overlapping)}    vec2 refractionDisplacement(vec2 p, float heightNorm, float distance, float multiplier, float weight${sampleDisplacementArgument(merged, continuous, declaration = true)}) {
+    ${if (merged) mergedRefractionGradient(continuous) else ""}${evaluateRefraction(merged, continuous, curvature)}${standaloneRefraction(merged, overlapping, curvature)}    vec2 refractionDisplacement(vec2 p, float heightNorm, float distance, float multiplier, float weight${sampleDisplacementArgument(merged, continuous, declaration = true)}) {
       vec2 mergedResult = evaluateRefraction(
-        p, heightNorm, distance, multiplier, weight, materialSize, cornerRadii, ${ifContinuous(continuous, "cornerExponents, ")}refractionHeight, $merged${if (merged) ", w" else ""}${sharedGradientArgument(merged, continuous)}
+        p, heightNorm, distance, multiplier, weight, materialSize, cornerRadii, ${ifContinuous(continuous, "cornerExponents, ")}refractionHeight, $merged${if (merged) ", w" else ""}${sharedGradientArgument(merged, continuous)}${if (curvature && merged) ", 0" else ""}
       );
       ${if (merged) {
     """
@@ -1076,12 +1148,12 @@ ${if (sharesFieldGradient(merged, continuous)) SHARED_SHAPE_GRADIENT else ""}   
         vec2 local = clamp((p - rect.xy) / scale, vec2(0.0), size);
         vec4 radii = memberRadii[i] / min(scale.x, scale.y);
 ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n")}        float field = opticalFieldWeight(size, refractionHeight);
-        float sd = sdRoundedRect(local, size, radii${ifContinuous(continuous, ", exponents")});
+        float sd = ${if (curvature) "memberSdLocal(i, local, size, radii)" else "sdRoundedRect(local, size, radii${ifContinuous(continuous, ", exponents")})"};
         float optical = opticalDistance(local, sd, field, size, refractionHeight);
         float height = surfaceHeightNormFromOpticalDistance(optical);
-        vec2 standalone = ${if (overlapping) "evaluateStandaloneRefraction" else "evaluateRefraction"}(
+        vec2 standalone = ${if (overlapping && !curvature) "evaluateStandaloneRefraction" else "evaluateRefraction"}(
           local, height, edgeRefractionWidth >= 0.0 ? max(-sd, 0.0) : optical,
-          multiplier, field, size, radii, ${ifContinuous(continuous, "exponents, ")}refractionHeight, false${if (overlapping) "" else ", w${sharedGradientArgument(merged, continuous)}"}
+          multiplier, field, size, radii, ${ifContinuous(continuous, "exponents, ")}refractionHeight, false${if (overlapping && !curvature) "" else ", w${sharedGradientArgument(merged, continuous)}"}${if (curvature) ", i" else ""}
         );
         // Sampling reads through the press transform, so it keeps the unpressed displacement.
         sampleDisplacement += shares[i] * (standalone - mergedResult);
@@ -1096,7 +1168,23 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
     }
   """
 
-  private fun evaluateRefraction(merged: Boolean, continuous: Boolean, name: String = "evaluateRefraction"): String = """vec2 $name(
+  private fun evaluateRefraction(
+    merged: Boolean,
+    continuous: Boolean,
+    curvature: Boolean = false,
+    name: String = "evaluateRefraction",
+  ): String {
+    val edgeGradientCall = when {
+      curvature && merged -> "memberEdgeRefractionGradient(member, localCoord, size, radii)"
+      continuous -> "edgeRefractionGradient(localCoord, size, radii, exponents)"
+      else -> "edgeRefractionGradient(localCoord, size, radii)"
+    }
+    val opticalGradientCall = when {
+      curvature && merged -> "memberRectOpticalGradient(member, localCoord, size, radii, height, fieldWeight)"
+      continuous -> "rectOpticalGradient(localCoord, size, radii, exponents, height, fieldWeight)"
+      else -> "rectOpticalGradient(localCoord, size, radii, height, fieldWeight)"
+    }
+    return """vec2 $name(
       vec2 localCoord,
       float heightNorm,
       float opticalDistance,
@@ -1105,7 +1193,7 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
       vec2 size,
       vec4 radii,
       ${ifContinuous(continuous, "vec4 exponents,\n      ")}float height,
-      bool mergedField${if (merged) ",\n      vec4 w" else ""}${sharedGradientArgument(merged, continuous, declaration = true)}
+      bool mergedField${if (merged) ",\n      vec4 w" else ""}${sharedGradientArgument(merged, continuous, declaration = true)}${if (curvature && merged) ",\n      int member" else ""}
     ) {
       float effectiveRefractionStrength =
         clamp(refractionStrength * refractionMultiplier, 0.0, 1.0);
@@ -1120,17 +1208,17 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
           ${if (merged) "mergedField ? mergeMaxDisplacement(w) : min(size.x, size.y) * 0.5" else "min(size.x, size.y) * 0.5"}
         );
         ${if (merged) {
-    """vec2 gradient;
+      """vec2 gradient;
         if (mergedField) {
           gradient = ${if (sharesFieldGradient(merged, continuous)) "sharedShapeGradient(localCoord, fieldGradient)" else "shapeRefractionGradient(localCoord)"};
           magnitude *= shapeThicknessWeight(localCoord, gradient);
         } else {
-          gradient = edgeRefractionGradient(localCoord, size, radii${ifContinuous(continuous, ", exponents")});
+          gradient = $edgeGradientCall;
         }
         """
-  } else {
-    "vec2 gradient = edgeRefractionGradient(localCoord, size, radii${ifContinuous(continuous, ", exponents")});\n        "
-  }}
+    } else {
+      "vec2 gradient = $edgeGradientCall;\n        "
+    }}
         float gradientLength = length(gradient);
         float centerFade = smootherstep(clamp(gradientLength / 0.5, 0.0, 1.0));
         return -gradient / max(gradientLength, 0.0001) * centerFade * magnitude;
@@ -1140,7 +1228,7 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
       float displacementMagnitude =
         effectiveHeightNorm * effectiveRefractionStrength * refractionScale;
       vec2 opticalGradient = ${if (merged) "mergedField ? ${if (sharesFieldGradient(merged, continuous)) "sharedShapeGradient(localCoord, fieldGradient)" else "shapeGradient(localCoord)"} :" else ""}
-        rectOpticalGradient(localCoord, size, radii, ${ifContinuous(continuous, "exponents, ")}height, fieldWeight);
+        $opticalGradientCall;
       vec2 displacementGradient = opticalGradient;
       if (fieldWeight < 1.0) {
         float gradientLength = length(opticalGradient);
@@ -1152,6 +1240,7 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
       return -displacementGradient * displacementMagnitude;
     }
 """
+  }
 
   /**
    * A continuous merged field's standalone member refraction: [evaluateRefraction] without the
@@ -1159,8 +1248,8 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
    * otherwise expand them, and the two-corner continuous distance leaves no room for that within
    * Android 15's program size limit (#1749).
    */
-  private fun standaloneRefraction(merged: Boolean, overlapping: Boolean): String =
-    if (merged && overlapping) "    " + evaluateRefraction(merged = false, continuous = true, name = "evaluateStandaloneRefraction") else ""
+  private fun standaloneRefraction(merged: Boolean, overlapping: Boolean, curvature: Boolean = false): String =
+    if (merged && overlapping && !curvature) "    " + evaluateRefraction(merged = false, continuous = true, name = "evaluateStandaloneRefraction") else ""
 
   // A merged field's height depends only on its distance, so its gradient is the height's slope
   // across one sample step times the field's exact gradient, instead of four field samples.
@@ -1174,7 +1263,23 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
     }
 """
 
-  private fun opticalHelpers(merged: Boolean, continuous: Boolean): String = """
+  private fun opticalHelpers(merged: Boolean, continuous: Boolean, curvature: Boolean): String {
+    val memberSdCall = if (curvature) {
+      "memberSdLocal(i, local, size, radii)"
+    } else {
+      "sdRoundedRect(local, size, radii${ifContinuous(continuous, ", exponents")})"
+    }
+    val memberOpticalGradientCall = if (curvature) {
+      "memberRectOpticalGradient(i, local, size, radii, height, field)"
+    } else {
+      "rectOpticalGradient(local, size, radii, ${ifContinuous(continuous, "exponents, ")}height, field)"
+    }
+    fun memberSurfaceHeightCall(coord: String): String = if (curvature) {
+      "memberRectSurfaceHeight(i, $coord, size, radii, height, field)"
+    } else {
+      "rectSurfaceHeight($coord, size, radii, ${ifContinuous(continuous, "exponents, ")}height, field)"
+    }
+    return """
     vec2 surfaceGradient(vec2 localCoord, float fieldWeight) {
       float left = surfaceHeight(
         clampMaterial(localCoord - vec2(sampleStep, 0.0)),
@@ -1209,7 +1314,7 @@ ${if (merged && !continuous) MERGED_FIELD_SURFACE_GRADIENT else ""}    vec2 merg
     vec2 surfaceLightingGradient(vec2 p, float sd, float weight${if (merged) ", vec4 w" else ""}${sharedGradientArgument(merged, continuous, declaration = true)}) {
       vec2 result = mergedSurfaceLightingGradient(p, sd, weight${sharedGradientArgument(merged, continuous)});
       ${if (merged) {
-    """
+      """
       if (dot(memberStandaloneWeights, vec4(1.0)) <= 0.0) return result;
       vec4 shares = w * memberStandaloneWeights;
       vec2 blended = result;
@@ -1225,27 +1330,27 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
         float field = opticalFieldWeight(size, height);
         vec2 standalone;
         if (surfaceProfile == 1) {
-          float sd = sdRoundedRect(local, size, radii${ifContinuous(continuous, ", exponents")});
+          float sd = $memberSdCall;
           float distance = opticalDistance(local, sd, field, size, height);
           float slope = 2.0 * (1.0 - smootherstep(clamp(distance / max(height, 0.0001), 0.0, 1.0)));
-          standalone = rectOpticalGradient(local, size, radii, ${ifContinuous(continuous, "exponents, ")}height, field) * slope;
+          standalone = $memberOpticalGradientCall * slope;
         } else {
           vec2 dx = vec2(sampleStep, 0.0);
           vec2 dy = vec2(0.0, sampleStep);
           standalone = vec2(
-            rectSurfaceHeight(clamp(local + dx, vec2(0.0), size), size, radii, ${ifContinuous(continuous, "exponents, ")}height, field) -
-              rectSurfaceHeight(clamp(local - dx, vec2(0.0), size), size, radii, ${ifContinuous(continuous, "exponents, ")}height, field),
-            rectSurfaceHeight(clamp(local + dy, vec2(0.0), size), size, radii, ${ifContinuous(continuous, "exponents, ")}height, field) -
-              rectSurfaceHeight(clamp(local - dy, vec2(0.0), size), size, radii, ${ifContinuous(continuous, "exponents, ")}height, field)
+            ${memberSurfaceHeightCall("clamp(local + dx, vec2(0.0), size)")} -
+              ${memberSurfaceHeightCall("clamp(local - dx, vec2(0.0), size)")},
+            ${memberSurfaceHeightCall("clamp(local + dy, vec2(0.0), size)")} -
+              ${memberSurfaceHeightCall("clamp(local - dy, vec2(0.0), size)")}
           ) * (0.5 / max(sampleStep, 0.0001));
         }
         blended += shares[i] * (standalone - result);
       }
       return blended;
       """
-  } else {
-    "return result;"
-  }}
+    } else {
+      "return result;"
+    }}
     }
 
     vec3 unpremultiply(vec4 color) {
@@ -1363,6 +1468,7 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
       return color;
     }
   """
+  }
 
   // A merged field samples through each pressed member's press transform (mergedSampleOffset), with
   // the unpressed refraction displacement; coverage keeps the pressed-space displacement.
@@ -1455,6 +1561,10 @@ ${ifContinuous(continuous, "        vec4 exponents = memberCornerExponents[i];\n
 
   /** Returns [text] in continuous-corner sources and nothing in circular ones. */
   private fun ifContinuous(continuous: Boolean, text: String): String = if (continuous) text else ""
+
+  /** Returns [text] in single-surface curvature sources and nothing elsewhere. */
+  private fun ifCurvatureSingle(curvature: Boolean, merged: Boolean, text: String): String =
+    if (curvature && !merged) text else ""
 
   // Circular fields only: the continuous merged programs are at the size Android 15's software
   // pipeline still draws, and the skip measured no gain there (#1766).
@@ -1810,6 +1920,661 @@ ${if (overlapping) CORNER_WEIGHT_SUPPRESSION else ""}      vec4 cornerWeights = 
     }"""
 
   /**
+   * The shared math of a continuous-curvature corner: kyant shapes' three cubic Bezier segments.
+   * Each corner's normalized points arrive as four float4 blocks:
+   * `(x0, x1, x2, x3)`, `(y3, x4, y4, x5)`, `(y5, x6, y6, y7)`, `(y8, y9, 0, 0)`, standing for
+   * `(x0, 0)`, `(x1, 0)`, `(x2, 0)`, `(x3, y3)`, `(x4, y4)`, `(x5, y5)`, `(x6, y6)`, `(1, y7)`,
+   * `(1, y8)`, `(1, y9)`. Requires `safeNormalize`.
+   */
+  private const val CURVATURE_CORNER_HELPERS = """    // Continuous-curvature corners are three cubic Bezier segments per corner, from its horizontal
+    // edge to its vertical edge. A corner's normalized points fill four float4 blocks:
+    // (x0, x1, x2, x3), (y3, x4, y4, x5), (y5, x6, y6, y7), (y8, y9, 0, 0), standing for
+    // (x0, 0), (x1, 0), (x2, 0), (x3, y3), (x4, y4), (x5, y5), (x6, y6), (1, y7), (1, y8), (1, y9).
+    vec2 curvaturePoint(vec2 a, vec2 b, vec2 c, vec2 d, float t) {
+      float u = 1.0 - t;
+      return u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+    }
+
+    vec2 curvatureTangent(vec2 a, vec2 b, vec2 c, vec2 d, float t) {
+      float u = 1.0 - t;
+      return 3.0 * (u * u * (b - a) + 2.0 * u * t * (c - b) + t * t * (d - c));
+    }
+
+    vec2 curvatureSecondDerivative(vec2 a, vec2 b, vec2 c, vec2 d, float t) {
+      return 6.0 * ((1.0 - t) * (c - 2.0 * b + a) + t * (d - 2.0 * c + b));
+    }
+
+    // The point (xy) and forward tangent (zw) of one cubic segment nearest to q: fixed Newton
+    // steps on dot(B(t) - q, B'(t)) = 0 from the chord projection, compared with both endpoints.
+    vec4 curvatureClosest(vec2 q, vec2 a, vec2 b, vec2 c, vec2 d) {
+      vec2 chord = d - a;
+      float t = clamp(dot(q - a, chord) / max(dot(chord, chord), 0.000001), 0.0, 1.0);
+      for (int i = 0; i < 4; i++) {
+        vec2 offset = curvaturePoint(a, b, c, d, t) - q;
+        vec2 tangent = curvatureTangent(a, b, c, d, t);
+        vec2 second = curvatureSecondDerivative(a, b, c, d, t);
+        float value = dot(offset, tangent);
+        float slope = dot(tangent, tangent) + dot(offset, second);
+        t = clamp(t - value / max(slope, 0.000001), 0.0, 1.0);
+      }
+      vec2 point = curvaturePoint(a, b, c, d, t);
+      vec2 tangent = curvatureTangent(a, b, c, d, t);
+      float distance = dot(point - q, point - q);
+      float startDistance = dot(a - q, a - q);
+      if (startDistance < distance) {
+        distance = startDistance;
+        point = a;
+        tangent = b - a;
+      }
+      float endDistance = dot(d - q, d - q);
+      if (endDistance < distance) {
+        point = d;
+        tangent = d - c;
+      }
+      return vec4(point, tangent);
+    }
+
+    // Signed distance (x, negative inside) and outward normal (yz) of one continuous-curvature
+    // corner in normalized coordinates q = ((r - u.x) / r, u.y / r), where u measures from the
+    // corner's two edges. The curve runs clockwise around the shape, so the interior lies to its
+    // right in y-down coordinates. The outward normal is the curve tangent rotated to face
+    // outward, equal to sign * normalize(q - closest) away from the curve and exact on it.
+    vec3 curvatureCorner(vec2 q, vec4 c0, vec4 c1, vec4 c2, vec4 c3) {
+      vec2 p0 = vec2(c0.x, 0.0);
+      vec2 p1 = vec2(c0.y, 0.0);
+      vec2 p2 = vec2(c0.z, 0.0);
+      vec2 p3 = vec2(c0.w, c1.x);
+      vec2 p4 = vec2(c1.y, c1.z);
+      vec2 p5 = vec2(c1.w, c2.x);
+      vec2 p6 = vec2(c2.y, c2.z);
+      vec2 p7 = vec2(1.0, c2.w);
+      vec2 p8 = vec2(1.0, c3.x);
+      vec2 p9 = vec2(1.0, c3.y);
+      vec4 first = curvatureClosest(q, p0, p1, p2, p3);
+      vec4 second = curvatureClosest(q, p3, p4, p5, p6);
+      vec4 third = curvatureClosest(q, p6, p7, p8, p9);
+      vec4 closest = first;
+      float distance = dot(first.xy - q, first.xy - q);
+      float secondDistance = dot(second.xy - q, second.xy - q);
+      if (secondDistance < distance) {
+        closest = second;
+        distance = secondDistance;
+      }
+      float thirdDistance = dot(third.xy - q, third.xy - q);
+      if (thirdDistance < distance) {
+        closest = third;
+      }
+      vec2 offset = q - closest.xy;
+      float curveDistance = length(offset);
+      float side = closest.z * offset.y - closest.w * offset.x;
+      float sign = side >= 0.0 ? -1.0 : 1.0;
+      vec2 outward = safeNormalize(vec2(closest.w, -closest.z), vec2(0.0, -1.0));
+      return vec3(sign * curveDistance, outward);
+    }
+
+"""
+
+  /**
+   * One corner of a single-surface curvature shape. The curve blocks are constant array
+   * subscripts, which SkSL requires outside loop indices.
+   */
+  private class CurvatureCornerSpec(
+    val u: String,
+    val deltaMirror: String,
+    val radius: String,
+    val test: String,
+    val blocks: List<String>,
+  )
+
+  private fun curvatureSingleCorners(coord: String, size: String, radii: String): List<CurvatureCornerSpec> = listOf(
+    CurvatureCornerSpec(
+      u = coord,
+      deltaMirror = "vec2(1.0, 1.0)",
+      radius = "$radii.x",
+      test = "$coord.x < $radii.x * (1.0 - cornerCurves[0].x) && $coord.y < $radii.x * cornerCurves[3].y",
+      blocks = listOf("cornerCurves[0]", "cornerCurves[1]", "cornerCurves[2]", "cornerCurves[3]"),
+    ),
+    CurvatureCornerSpec(
+      u = "vec2($size.x - $coord.x, $coord.y)",
+      deltaMirror = "vec2(-1.0, 1.0)",
+      radius = "$radii.y",
+      test = "$size.x - $coord.x < $radii.y * (1.0 - cornerCurves[4].x) && $coord.y < $radii.y * cornerCurves[7].y",
+      blocks = listOf("cornerCurves[4]", "cornerCurves[5]", "cornerCurves[6]", "cornerCurves[7]"),
+    ),
+    CurvatureCornerSpec(
+      u = "$size - $coord",
+      deltaMirror = "vec2(-1.0, -1.0)",
+      radius = "$radii.z",
+      test = "$size.x - $coord.x < $radii.z * (1.0 - cornerCurves[8].x) && $size.y - $coord.y < $radii.z * cornerCurves[11].y",
+      blocks = listOf("cornerCurves[8]", "cornerCurves[9]", "cornerCurves[10]", "cornerCurves[11]"),
+    ),
+    CurvatureCornerSpec(
+      u = "vec2($coord.x, $size.y - $coord.y)",
+      deltaMirror = "vec2(1.0, -1.0)",
+      radius = "$radii.w",
+      test = "$coord.x < $radii.w * (1.0 - cornerCurves[12].x) && $size.y - $coord.y < $radii.w * cornerCurves[15].y",
+      blocks = listOf("cornerCurves[12]", "cornerCurves[13]", "cornerCurves[14]", "cornerCurves[15]"),
+    ),
+  )
+
+  private fun curvatureCornerFieldCall(corner: CurvatureCornerSpec): String =
+    "curvatureCornerField(${corner.u}, ${corner.deltaMirror}, ${corner.radius}, ${corner.blocks.joinToString(", ")})"
+
+  private const val CURVATURE_CORNER_FIELD = """    // Signed distance (x) and outward normal (yz) of one continuous-curvature corner in material
+    // pixels, from its edge distances `u`; `deltaMirror` maps u - radius to its local delta.
+    vec3 curvatureCornerField(vec2 u, vec2 deltaMirror, float radius, vec4 c0, vec4 c1, vec4 c2, vec4 c3) {
+      vec3 field = curvatureCorner(
+        vec2((radius - u.x) / radius, u.y / radius),
+        c0,
+        c1,
+        c2,
+        c3
+      );
+      return vec3(field.x * radius, deltaMirror * vec2(-field.y, field.z));
+    }
+"""
+
+  // Single surface: `cornerRadii` holds each corner's clamped radius and `cornerCurves` its
+  // normalized Bezier corner. A corner's box is the quadrant bounded by its curve's end tangents:
+  // u.x < radius * (1 - x0) and u.y < radius * y9, where u measures from the corner's two edges.
+  private fun curvatureSdRoundedRect(overlapping: Boolean): String {
+    val corners = curvatureSingleCorners("localCoord", "size", "radii")
+    return CURVATURE_CORNER_HELPERS + CURVATURE_CORNER_FIELD + buildString {
+      appendLine("    float sdRoundedRect(vec2 localCoord, vec2 size, vec4 radii) {")
+      appendLine("      float sd = sdRectangle(localCoord, size);")
+      corners.forEachIndexed { index, corner ->
+        if (index > 0) {
+          appendLine(if (overlapping) "      }" else "      } else if (${corner.radius} > 0.0 && ${corner.test}) {")
+        } else {
+          appendLine("      if (${corner.radius} > 0.0 && ${corner.test}) {")
+        }
+        if (index > 0 && overlapping) {
+          appendLine("      if (${corner.radius} > 0.0 && ${corner.test}) {")
+        }
+        appendLine("        sd = max(sd, ${curvatureCornerFieldCall(corner)}.x);")
+      }
+      appendLine("      }")
+      appendLine("      return sd;")
+      append("    }")
+    }
+  }
+
+  // The exact gradient of a single curvature silhouette: the owning corner's curve normal, or the
+  // rectangle's blended edge gradient away from the corners.
+  private fun curvatureGradientHelpers(): String {
+    val corners = curvatureSingleCorners("localCoord", "size", "radii")
+    val branches = buildString {
+      corners.forEach { corner ->
+        appendLine("      if (${corner.radius} > 0.0 && ${corner.test}) {")
+        appendLine("        vec3 field = ${curvatureCornerFieldCall(corner)};")
+        appendLine("        if (field.x > sd) {")
+        appendLine("          sd = field.x;")
+        appendLine("          gradient = safeNormalize(field.yz, gradient);")
+        appendLine("        }")
+        appendLine("      }")
+      }
+    }.trimEnd()
+    return """vec2 curvatureGradient(vec2 localCoord, vec2 size, vec4 radii, float blendWidth) {
+      float sd = sdRectangle(localCoord, size);
+      vec2 gradient = gradSdRectangle(localCoord, size, blendWidth);
+$branches
+      return gradient;
+    }
+
+    vec2 gradSdRoundedRect(vec2 localCoord, vec2 size, vec4 radii, float blendWidth) {
+      return curvatureGradient(localCoord, size, radii, blendWidth);
+    }
+"""
+  }
+
+  // Curvature corners carry their exact curve normals into refraction, never a circular
+  // approximation; the curve is tangent to its edges, so the normal is continuous with them.
+  private const val CURVATURE_EDGE_REFRACTION_GRADIENT = """vec2 edgeRefractionGradient(vec2 localCoord, vec2 size, vec4 radii) {
+      return curvatureGradient(localCoord, size, radii, max(sampleStep * 0.5, 0.01));
+    }"""
+
+  private fun rectSurfaceHeightHelper(merged: Boolean, continuous: Boolean, curvature: Boolean): String = if (curvature && merged) {
+    """float memberRectSurfaceHeight(int member, vec2 p, vec2 size, vec4 radii, float height, float weight) {
+      if (weight >= 1.0) return surfaceHeightFromDistance(domeDistance(p, size, height), height);
+      float sd = memberSdLocal(member, p, size, radii);
+      return surfaceHeightFromDistance(opticalDistance(p, sd, weight, size, height), height);
+    }"""
+  } else {
+    """float rectSurfaceHeight(vec2 p, vec2 size, vec4 radii, ${ifContinuous(continuous, "vec4 exponents, ")}float height, float weight) {
+      if (weight >= 1.0) return surfaceHeightFromDistance(domeDistance(p, size, height), height);
+      float sd = sdRoundedRect(p, size, radii${ifContinuous(continuous, ", exponents")});
+      return surfaceHeightFromDistance(opticalDistance(p, sd, weight, size, height), height);
+    }"""
+  }
+
+  private fun rectOpticalGradientHelper(merged: Boolean, continuous: Boolean, curvature: Boolean): String = if (curvature && merged) {
+    """vec2 memberRectOpticalGradient(int member, vec2 p, vec2 size, vec4 radii, float height, float weight) {
+      vec2 normalized = normalizedMaterialCoord(p, size);
+      vec2 squared = normalized * normalized;
+      vec2 dome = vec2(normalized.x * (1.0 - squared.y), normalized.y * (1.0 - squared.x));
+      if (weight >= 1.0) return dome;
+      vec2 boundary = memberGradSdRoundedRect(member, p, size, radii, max(height, 1.0));
+      return mix(boundary, dome, weight);
+    }"""
+  } else {
+    """vec2 rectOpticalGradient(vec2 p, vec2 size, vec4 radii, ${ifContinuous(continuous, "vec4 exponents, ")}float height, float weight) {
+      vec2 normalized = normalizedMaterialCoord(p, size);
+      vec2 squared = normalized * normalized;
+      vec2 dome = vec2(normalized.x * (1.0 - squared.y), normalized.y * (1.0 - squared.x));
+      if (weight >= 1.0) return dome;
+      vec2 boundary = gradSdRoundedRect(p, size, radii, ${ifContinuous(continuous, "exponents, ")}max(height, 1.0));
+      return mix(boundary, dome, weight);
+    }"""
+  }
+
+  /**
+   * The curve blocks of a merged member. SkSL only allows constant uniform array subscripts outside
+   * loop indices, so each block picks its member with a short branch over constant subscripts.
+   */
+  private fun memberCurveAccessors(): String = buildString {
+    for (slot in 0 until 16) {
+      appendLine("    vec4 memberCurve$slot(int member) {")
+      appendLine("      if (member == 0) return memberCornerCurves[$slot];")
+      appendLine("      if (member == 1) return memberCornerCurves[${16 + slot}];")
+      appendLine("      if (member == 2) return memberCornerCurves[${32 + slot}];")
+      appendLine("      return memberCornerCurves[${48 + slot}];")
+      appendLine("    }")
+      appendLine()
+    }
+    for ((name, uniform) in listOf("memberKinds" to "memberCornerKinds", "memberExponents" to "memberCornerExponents")) {
+      appendLine("    vec4 $name(int member) {")
+      appendLine("      if (member == 0) return $uniform[0];")
+      appendLine("      if (member == 1) return $uniform[1];")
+      appendLine("      if (member == 2) return $uniform[2];")
+      appendLine("      return $uniform[3];")
+      appendLine("    }")
+      appendLine()
+    }
+  }.trimEnd() + "\n"
+
+  /**
+   * Per-corner helpers of a merged curvature member, with their corner's curve blocks baked in as
+   * constant subscripts. Corner kinds: `0` legacy circular arc (radius), `1` legacy continuous
+   * superellipse (extent and exponent), `2` kyant's exact continuous-curvature corner (radius and
+   * normalized Bezier corner).
+   */
+  private fun memberCornerHelpers(): String = buildString {
+    for (corner in 0 until 4) {
+      val blocks = (corner * 4 until corner * 4 + 4).map { "memberCurve$it(member)" }
+      appendLine("    vec2 memberCornerExtent$corner(float radius, float kind, int member) {")
+      appendLine("      if (kind > 1.5) {")
+      appendLine("        return vec2(radius * (1.0 - ${blocks[0]}.x), radius * ${blocks[3]}.y);")
+      appendLine("      }")
+      appendLine("      return vec2(radius);")
+      appendLine("    }")
+      appendLine()
+      appendLine("    bool memberCornerContains$corner(vec2 u, float radius, float kind, int member) {")
+      appendLine("      if (radius <= 0.0) return false;")
+      appendLine("      vec2 extent = memberCornerExtent$corner(radius, kind, member);")
+      appendLine("      return u.x < extent.x && u.y < extent.y;")
+      appendLine("    }")
+      appendLine()
+      appendLine("    float memberCornerDistance$corner(vec2 u, float radius, float exponent, float kind, int member) {")
+      appendLine("      if (kind > 1.5) {")
+      appendLine("        vec3 field = curvatureCorner(")
+      appendLine("          vec2((radius - u.x) / max(radius, 0.0001), u.y / max(radius, 0.0001)),")
+      appendLine("          ${blocks[0]},")
+      appendLine("          ${blocks[1]},")
+      appendLine("          ${blocks[2]},")
+      appendLine("          ${blocks[3]}")
+      appendLine("        );")
+      appendLine("        return field.x * radius;")
+      appendLine("      }")
+      appendLine("      return roundedCornerSd(u - vec2(radius), radius, exponent);")
+      appendLine("    }")
+      appendLine()
+      appendLine("    vec3 memberCornerField$corner(vec2 u, vec2 deltaMirror, float radius, float exponent, float kind, int member) {")
+      appendLine("      if (kind > 1.5) {")
+      appendLine("        vec3 field = curvatureCorner(")
+      appendLine("          vec2((radius - u.x) / max(radius, 0.0001), u.y / max(radius, 0.0001)),")
+      appendLine("          ${blocks[0]},")
+      appendLine("          ${blocks[1]},")
+      appendLine("          ${blocks[2]},")
+      appendLine("          ${blocks[3]}")
+      appendLine("        );")
+      appendLine("        return vec3(field.x * radius, deltaMirror * vec2(-field.y, field.z));")
+      appendLine("      }")
+      appendLine("      vec2 delta = deltaMirror * (u - vec2(radius));")
+      appendLine("      return vec3(roundedCornerSd(delta, radius, exponent), safeNormalize(cornerNormal(delta, exponent), vec2(0.0)));")
+      appendLine("    }")
+      appendLine()
+    }
+  }.trimEnd() + "\n"
+
+  private fun cornerExpressions(coord: String, size: String): List<Pair<String, String>> = listOf(
+    coord to "x",
+    "vec2($size.x - $coord.x, $coord.y)" to "y",
+    "$size - $coord" to "z",
+    "vec2($coord.x, $size.y - $coord.y)" to "w",
+  )
+
+  private val CORNER_DELTA_MIRRORS = listOf(
+    "vec2(1.0, 1.0)",
+    "vec2(-1.0, 1.0)",
+    "vec2(-1.0, -1.0)",
+    "vec2(1.0, -1.0)",
+  )
+
+  /** The four corner branches of a member SDF: `else if` chains unless diagonal boxes may overlap. */
+  private fun memberCornerSdBranches(
+    member: String,
+    coord: String,
+    size: String,
+    radii: String,
+    kinds: String,
+    exponents: String,
+    overlapping: Boolean,
+  ): String = buildString {
+    cornerExpressions(coord, size).forEachIndexed { index, (u, suffix) ->
+      val condition = "memberCornerContains$index($u, $radii.$suffix, $kinds.$suffix, $member)"
+      when {
+        index == 0 -> appendLine("      if ($condition) {")
+        overlapping -> {
+          appendLine("      }")
+          appendLine("      if ($condition) {")
+        }
+        else -> appendLine("      } else if ($condition) {")
+      }
+      appendLine("        sd = max(sd, memberCornerDistance$index($u, $radii.$suffix, $exponents.$suffix, $kinds.$suffix, $member));")
+    }
+    append("      }")
+  }
+
+  /** The four corner branches of a member's signed distance and gradient field. */
+  private fun memberCornerFieldBranches(
+    member: String,
+    coord: String,
+    size: String,
+    radii: String,
+    kinds: String,
+    exponents: String,
+  ): String = buildString {
+    cornerExpressions(coord, size).forEachIndexed { index, (u, suffix) ->
+      appendLine("      if (memberCornerContains$index($u, $radii.$suffix, $kinds.$suffix, $member)) {")
+      appendLine("        vec3 corner = memberCornerField$index($u, ${CORNER_DELTA_MIRRORS[index]}, $radii.$suffix, $exponents.$suffix, $kinds.$suffix, $member);")
+      appendLine("        if (corner.x > sd) {")
+      appendLine("          sd = corner.x;")
+      appendLine("          gradient = safeNormalize(corner.yz, gradient);")
+      appendLine("        }")
+      appendLine("      }")
+    }
+  }.trimEnd()
+
+  /** The four corner branches of a member's edge-refraction gradient. */
+  private fun memberEdgeRefractionBranches(
+    member: String,
+    coord: String,
+    size: String,
+    radii: String,
+    kinds: String,
+    exponents: String,
+  ): String = buildString {
+    cornerExpressions(coord, size).forEachIndexed { index, (u, suffix) ->
+      appendLine("      if (memberCornerContains$index($u, $radii.$suffix, $kinds.$suffix, $member)) {")
+      appendLine("        if ($kinds.$suffix > 1.5) {")
+      appendLine("          return safeNormalize(memberCornerField$index($u, ${CORNER_DELTA_MIRRORS[index]}, $radii.$suffix, $exponents.$suffix, $kinds.$suffix, $member).yz, rectangle);")
+      appendLine("        }")
+      appendLine("        return memberLegacyCornerGradient($u, ${CORNER_DELTA_MIRRORS[index]}, $radii.$suffix, $exponents.$suffix, rectangle, blendWidth, cap);")
+      appendLine("      }")
+    }
+  }.trimEnd()
+
+  /**
+   * The merged field helpers for curvature corners: each member corner carries a kind so legacy
+   * circular and superellipse corners can share a field with kyant's exact curvature corners.
+   * Requires `sdRectangle`, `safeNormalize` and `curvatureCorner`.
+   */
+  private fun curvatureMergedFieldHelpers(overlapping: Boolean): String = """
+    uniform float4 memberRects[4];
+    uniform float4 memberLayoutRects[4];
+    uniform float4 memberRadii[4];
+    uniform float4 memberCornerCurves[64];
+    uniform float4 memberCornerKinds[4];
+    uniform float4 memberCornerExponents[4];
+    uniform float memberSmoothing[4];
+    // Declared as float because AGSL does not support int uniforms.
+    uniform float memberCount;
+
+""" + CONTINUOUS_CORNER_HELPERS + CURVATURE_CORNER_HELPERS + memberCurveAccessors() + memberCornerHelpers() + """
+    float smoothMin(float a, float b, float k) {
+      if (k <= 0.0) return min(a, b);
+      float h = max(k - abs(a - b), 0.0) / k;
+      return min(a, b) - h * h * k * 0.25;
+    }
+
+    float memberSdLocal(int member, vec2 localCoord, vec2 size, vec4 radii) {
+      float sd = sdRectangle(localCoord, size);
+      vec4 kinds = memberKinds(member);
+      vec4 exponents = memberExponents(member);
+      ${memberCornerSdBranches("member", "localCoord", "size", "radii", "kinds", "exponents", overlapping)}
+      return sd;
+    }
+
+    float memberSd(int member, vec2 localCoord, float4 rect, vec4 radii) {
+      return memberSdLocal(member, localCoord - rect.xy, rect.zw, radii);
+    }
+
+    float shapeSd(vec2 localCoord) {
+      float d = memberSd(0, localCoord, memberRects[0], memberRadii[0]);
+      for (int i = 1; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        d = smoothMin(d, memberSd(i, localCoord, memberRects[i], memberRadii[i]), memberSmoothing[i]);
+      }
+      return d;
+    }
+
+    vec4 memberDistances(vec2 localCoord) {
+      vec4 d = vec4(0.0);
+      d[0] = memberSd(0, localCoord, memberRects[0], memberRadii[0]);
+      for (int i = 1; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        d[i] = memberSd(i, localCoord, memberRects[i], memberRadii[i]);
+      }
+      return d;
+    }
+
+    float shapeSdFromDistances(vec4 memberDistances) {
+      float d = memberDistances[0];
+      for (int i = 1; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        d = smoothMin(d, memberDistances[i], memberSmoothing[i]);
+      }
+      return d;
+    }
+
+    // Each member's share of the smooth minimum, independent of member order: members within the
+    // largest smoothing radius of the nearest one share it, and otherwise the nearest one wins.
+    vec4 memberWeightsFromDistances(vec4 d) {
+      float nearest = d[0];
+      float k = 0.001;
+      for (int i = 1; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        nearest = min(nearest, d[i]);
+        k = max(k, memberSmoothing[i]);
+      }
+      vec4 w = vec4(0.0);
+      float total = 0.0;
+      for (int i = 0; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        float share = max(k - (d[i] - nearest), 0.0);
+        w[i] = share * share;
+        total += w[i];
+      }
+      return w / max(total, 0.000001);
+    }
+
+    vec4 memberWeights(vec2 localCoord) {
+      return memberWeightsFromDistances(memberDistances(localCoord));
+    }
+
+    // Blends unpremultiplied colours in premultiplied space, so a transparent member fades out.
+    vec4 blendMemberColors(vec4 w, vec4 c0, vec4 c1, vec4 c2, vec4 c3) {
+      vec4 p = w.x * vec4(c0.rgb * c0.a, c0.a) + w.y * vec4(c1.rgb * c1.a, c1.a) +
+        w.z * vec4(c2.rgb * c2.a, c2.a) + w.w * vec4(c3.rgb * c3.a, c3.a);
+      return p.a > 0.0001 ? vec4(p.rgb / p.a, p.a) : vec4(0.0);
+    }
+
+    // The member with the largest share is the nearest one, as the shares fall with distance.
+    float4 nearestMemberRect(vec4 w) {
+      float4 rect = memberRects[0];
+      float largest = w[0];
+      for (int i = 1; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        if (w[i] > largest) {
+          largest = w[i];
+          rect = memberRects[i];
+        }
+      }
+      return rect;
+    }
+    """
+
+  /**
+   * The exact curvature silhouette injected into a circular-optics program, whose own corner
+   * uniforms were renamed. Coverage, edge softness, member weights and the refraction landing read
+   * these distances; the optics keep the circular radii.
+   */
+  private fun curvatureSilhouette(merged: Boolean): String = if (merged) {
+    """
+    uniform vec4 cornerRadii;
+    uniform float4 memberRadii[4];
+    uniform float4 memberCornerCurves[64];
+    uniform float4 memberCornerKinds[4];
+    uniform float4 memberCornerExponents[4];
+${CONTINUOUS_CORNER_HELPERS}${CURVATURE_CORNER_HELPERS}${memberCurveAccessors()}${memberCornerHelpers()}
+    float silhouetteMemberSd(int member, vec2 localCoord, vec2 size, vec4 radii) {
+      float sd = sdRectangle(localCoord, size);
+      vec4 kinds = memberKinds(member);
+      vec4 exponents = memberExponents(member);
+      ${memberCornerSdBranches("member", "localCoord", "size", "radii", "kinds", "exponents", overlapping = true)}
+      return sd;
+    }
+
+    vec4 silhouetteMemberDistances(vec2 localCoord) {
+      vec4 d = vec4(0.0);
+      for (int i = 0; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        d[i] = silhouetteMemberSd(i, localCoord - memberRects[i].xy, memberRects[i].zw, memberRadii[i]);
+      }
+      return d;
+    }
+    """
+  } else {
+    val corners = curvatureSingleCorners("localCoord", "size", "radii")
+    val branches = buildString {
+      corners.forEach { corner ->
+        appendLine("      if (${corner.radius} > 0.0 && ${corner.test}) {")
+        appendLine("        sd = max(sd, ${curvatureCornerFieldCall(corner)}.x);")
+        appendLine("      }")
+      }
+    }.trimEnd()
+    """
+    uniform vec4 cornerRadii;
+    uniform float4 cornerCurves[16];
+${CURVATURE_CORNER_HELPERS}${CURVATURE_CORNER_FIELD}
+    float silhouetteSd(vec2 localCoord, vec2 size, vec4 radii) {
+      float sd = sdRectangle(localCoord, size);
+$branches
+      return sd;
+    }
+    """
+  }
+
+  /**
+   * The merged curvature field's exact gradient. Requires `memberCornerField` and its siblings;
+   * the standalone member gradients that need `gradSdRectangle` live in
+   * [curvatureMemberStandaloneGradients].
+   */
+  private fun curvatureMemberGradientHelpers(): String = """    // A member's signed distance (z) and outward gradient (xy), following memberCornerDistance.
+    vec3 memberSdGradient(int member, vec2 localCoord, vec4 rect, vec4 radii) {
+      vec2 p = localCoord - rect.xy;
+      vec2 size = rect.zw;
+      vec2 q = p - size * 0.5;
+      vec2 s = vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+      vec2 e = abs(q) - size * 0.5;
+      vec3 result;
+      if (max(e.x, e.y) > 0.0) {
+        vec2 outside = max(e, vec2(0.0));
+        float distance = length(outside);
+        result = vec3(s * outside / max(distance, 0.0001), distance);
+      } else {
+        result = e.x > e.y ? vec3(s.x, 0.0, e.x) : vec3(0.0, s.y, e.y);
+      }
+      vec2 gradient = result.xy;
+      float sd = result.z;
+      vec4 kinds = memberKinds(member);
+      vec4 exponents = memberExponents(member);
+      ${memberCornerFieldBranches("member", "p", "size", "radii", "kinds", "exponents")}
+      return vec3(gradient, sd);
+    }
+
+    // The smooth minimum blends its operands' gradients by the same share it blends their values.
+    vec2 shapeGradient(vec2 localCoord) {
+      vec3 field = memberSdGradient(0, localCoord, memberRects[0], memberRadii[0]);
+      for (int i = 1; i < 4; i++) {
+        if (float(i) >= memberCount) break;
+        // As in shapeSd, a member a smoothing radius beyond the field leaves it unchanged.
+        if (sdRectangle(localCoord - memberRects[i].xy, memberRects[i].zw) >= field.z + max(memberSmoothing[i], 0.0)) continue;
+        vec3 member = memberSdGradient(i, localCoord, memberRects[i], memberRadii[i]);
+        float k = memberSmoothing[i];
+        vec3 nearer = field.z < member.z ? field : member;
+        if (k <= 0.0) {
+          field = nearer;
+          continue;
+        }
+        vec3 farther = field.z < member.z ? member : field;
+        float h = max(k - abs(field.z - member.z), 0.0) / k;
+        field = vec3(mix(nearer.xy, farther.xy, h * 0.5), nearer.z - h * h * k * 0.25);
+      }
+      return field.xy;
+    }
+"""
+
+  /**
+   * Standalone member gradients of a merged curvature field. Requires `gradSdRectangle`,
+   * `memberCornerField` and its siblings.
+   */
+  private fun curvatureMemberStandaloneGradients(): String = """    vec2 memberGradSdRoundedRect(int member, vec2 localCoord, vec2 size, vec4 radii, float blendWidth) {
+      vec2 gradient = gradSdRectangle(localCoord, size, blendWidth);
+      float sd = sdRectangle(localCoord, size);
+      vec4 kinds = memberKinds(member);
+      vec4 exponents = memberExponents(member);
+      ${memberCornerFieldBranches("member", "localCoord", "size", "radii", "kinds", "exponents")}
+      return gradient;
+    }
+
+    // A legacy circular or superellipse corner's edge-refraction normal, blended onto the
+    // rectangle gradient near its box's inner edges as the standalone legacy programs do.
+    vec2 memberLegacyCornerGradient(vec2 u, vec2 deltaMirror, float radius, float exponent, vec2 rectangle, float blendWidth, float cap) {
+      float opticalRadius = exponent > 2.0 ? radius : min(radius * 1.5, cap);
+      vec2 delta = deltaMirror * (u - vec2(opticalRadius));
+      float cornerDistance = length(delta);
+      vec2 normal = exponent > 2.0
+        ? safeNormalize(cornerNormal(delta, exponent), vec2(0.0))
+        : delta / max(cornerDistance, 0.0001);
+      float axisDistance = min(abs(delta.x), abs(delta.y));
+      if (axisDistance >= blendWidth) return normal;
+      float cornerWeight = smootherstep(clamp(axisDistance / blendWidth, 0.0, 1.0));
+      return mix(rectangle, normal, cornerWeight);
+    }
+
+    vec2 memberEdgeRefractionGradient(int member, vec2 localCoord, vec2 size, vec4 radii) {
+      float blendWidth = max(sampleStep * 0.5, 0.01);
+      float cap = min(size.x, size.y) * 0.5;
+      vec2 rectangle = gradSdRectangle(localCoord, size, blendWidth);
+      vec4 kinds = memberKinds(member);
+      vec4 exponents = memberExponents(member);
+      ${memberEdgeRefractionBranches("member", "localCoord", "size", "radii", "kinds", "exponents")}
+      return rectangle;
+    }
+"""
+
+  /**
    * Past the refraction zone every surface profile is flat, so the four height samples of
    * `surfaceGradient` are equal and its result is exactly zero. Circular fields, including their
    * smooth union, are 1-Lipschitz, so each sample (at most `sampleStep` away) is still past the zone
@@ -1819,10 +2584,16 @@ ${if (overlapping) CORNER_WEIGHT_SUPPRESSION else ""}      vec4 cornerWeights = 
   private const val FLAT_INTERIOR_LIGHTING_GRADIENT = """
       if (fieldWeight <= 0.0 && -sd >= max(refractionHeight, 0.0001) + sampleStep + 1.0) return vec2(0.0);"""
 
-  private fun mergedShapeHelpers(merged: Boolean, continuous: Boolean, tint: Boolean = false): String = when {
+  private fun mergedShapeHelpers(
+    merged: Boolean,
+    continuous: Boolean,
+    tint: Boolean = false,
+    overlapping: Boolean = false,
+    curvature: Boolean = false,
+  ): String = when {
     !merged -> ""
-    tint -> MERGED_MEMBER_TINTS + mergedFieldHelpers(continuous) + mergedOpticsHelpers(continuous)
-    else -> mergedFieldHelpers(continuous) + mergedOpticsHelpers(continuous)
+    tint -> MERGED_MEMBER_TINTS + mergedFieldHelpers(continuous, overlapping, curvature) + mergedOpticsHelpers(continuous, curvature)
+    else -> mergedFieldHelpers(continuous, overlapping, curvature) + mergedOpticsHelpers(continuous, curvature)
   }
 
   private const val MERGED_MEMBER_TINTS = """
@@ -1838,7 +2609,11 @@ ${if (overlapping) CORNER_WEIGHT_SUPPRESSION else ""}      vec4 cornerWeights = 
    * half the merge distance. `memberSmoothing[i]` already fades to zero as member i overlaps an
    * earlier member.
    */
-  private fun mergedFieldHelpers(continuous: Boolean): String = """
+  private fun mergedFieldHelpers(continuous: Boolean, overlapping: Boolean = false, curvature: Boolean = false): String =
+    if (curvature) {
+      curvatureMergedFieldHelpers(overlapping)
+    } else {
+      """
     uniform float4 memberRects[4];
     uniform float4 memberLayoutRects[4];
     uniform float4 memberRadii[4];
@@ -1930,6 +2705,7 @@ ${ifContinuous(continuous, "    uniform float4 memberCornerExponents[4];\n")}   
       return rect;
     }
     """
+    }
 
   /**
    * Each member's light, weighted by that member's share of the field, so a highlight stays on its
@@ -1977,8 +2753,11 @@ ${ifContinuous(continuous, "    uniform float4 memberCornerExponents[4];\n")}   
     }
     """
 
-  private fun mergedOpticsHelpers(continuous: Boolean): String =
-    (if (continuous) CENTRAL_DIFFERENCE_SHAPE_GRADIENT else EXACT_SHAPE_GRADIENT) + MERGED_OPTICS_HELPERS
+  private fun mergedOpticsHelpers(continuous: Boolean, curvature: Boolean = false): String = when {
+    curvature -> curvatureMemberGradientHelpers() + MERGED_OPTICS_HELPERS
+    continuous -> CENTRAL_DIFFERENCE_SHAPE_GRADIENT + MERGED_OPTICS_HELPERS
+    else -> EXACT_SHAPE_GRADIENT + MERGED_OPTICS_HELPERS
+  }
 
   private const val CENTRAL_DIFFERENCE_SHAPE_GRADIENT = """
     vec2 shapeGradientOver(vec2 localCoord, float step) {
