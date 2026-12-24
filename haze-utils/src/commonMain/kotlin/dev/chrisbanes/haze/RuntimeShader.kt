@@ -62,6 +62,18 @@ public expect fun createRuntimeEffect(sksl: String): PlatformRuntimeEffect
 @InternalHazeApi
 public expect fun precompileRuntimeEffect(effect: PlatformRuntimeEffect)
 
+/**
+ * Warms [effect]'s GPU pipeline ahead of its first draw on platforms which compile GPU programs
+ * lazily, and does nothing elsewhere.
+ *
+ * On Android this renders [effect] once into a tiny offscreen hardware surface so the RenderThread
+ * compiles its GPU program while prewarming rather than on the first frame that draws it. Warming
+ * is best-effort: unsupported environments and failed warm-up attempts are ignored and leave the
+ * regular first-draw compilation in place.
+ */
+@InternalHazeApi
+public expect fun precompileRuntimeEffectGpu(effect: PlatformRuntimeEffect)
+
 /** Returns whether runtime-shader render effects are supported on the current platform. */
 @InternalHazeApi
 public expect fun isRuntimeShaderRenderEffectSupported(): Boolean

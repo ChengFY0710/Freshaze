@@ -80,11 +80,43 @@ public fun createProgressiveBlurRenderEffect(
   }
 }
 
-private val VERTICAL_PROGRESSIVE_BLUR_EFFECT by lazy(LazyThreadSafetyMode.NONE) {
+/**
+ * Compiles both progressive blur passes ahead of their first use.
+ *
+ * Progressive blur is used by Haze Blur styles with a progressive mask, such as gradient top bars.
+ * Constructing its runtime shaders is expensive and otherwise happens on the main thread when the
+ * first progressive blur draws, so calling this from a background thread avoids that first-frame
+ * stall. On Android this also warms the passes' GPU pipelines. Each pass is compiled at most once
+ * per process and the caches are safe to use from background prewarming and the UI thread
+ * concurrently; failures are ignored.
+ */
+@InternalHazeApi
+public fun prewarmProgressiveBlurShaders() {
+  prewarmProgressiveBlurShader(vertical = true)
+  prewarmProgressiveBlurShader(vertical = false)
+}
+
+/**
+ * Compiles one progressive blur pass ahead of its first use, with the same guarantees as
+ * [prewarmProgressiveBlurShaders].
+ */
+@InternalHazeApi
+public fun prewarmProgressiveBlurShader(vertical: Boolean) {
+  if (!isRuntimeShaderRenderEffectSupported()) return
+  try {
+    val effect = if (vertical) VERTICAL_PROGRESSIVE_BLUR_EFFECT else HORIZONTAL_PROGRESSIVE_BLUR_EFFECT
+    precompileRuntimeEffect(effect)
+    precompileRuntimeEffectGpu(effect)
+  } catch (_: RuntimeException) {
+    // Prewarming is best-effort; the first draw reports the same failure.
+  }
+}
+
+private val VERTICAL_PROGRESSIVE_BLUR_EFFECT by lazy {
   createRuntimeEffect(makeProgressiveBlurSksl(vertical = true))
 }
 
-private val HORIZONTAL_PROGRESSIVE_BLUR_EFFECT by lazy(LazyThreadSafetyMode.NONE) {
+private val HORIZONTAL_PROGRESSIVE_BLUR_EFFECT by lazy {
   createRuntimeEffect(makeProgressiveBlurSksl(vertical = false))
 }
 

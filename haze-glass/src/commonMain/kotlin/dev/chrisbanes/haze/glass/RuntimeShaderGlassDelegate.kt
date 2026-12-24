@@ -21,6 +21,7 @@ import dev.chrisbanes.haze.RuntimeShaderUniformProvider
 import dev.chrisbanes.haze.createMutableRuntimeShaderRenderEffect
 import dev.chrisbanes.haze.createRuntimeEffect
 import dev.chrisbanes.haze.precompileRuntimeEffect
+import dev.chrisbanes.haze.precompileRuntimeEffectGpu
 import kotlin.math.ceil
 
 internal const val GLASS_CONTENT_SHADER_NAME = "content"
@@ -407,25 +408,29 @@ internal fun prewarmGlassFusedProgram(
   circularOptics: Boolean,
 ) {
   runCatchingGlassRim {
-    precompileRuntimeEffect(GLASS_NO_DETAIL_FUSED_EFFECT[cornerShader, coverageOutset, circularOptics])
+    val effect = GLASS_NO_DETAIL_FUSED_EFFECT[cornerShader, coverageOutset, circularOptics]
+    precompileRuntimeEffect(effect)
+    precompileRuntimeEffectGpu(effect)
   }
 }
 
-/** Compiles the rim program for [cornerShader] ahead of first use. */
+/**
+ * Compiles the rim program for [cornerShader] ahead of first use: the RenderEffect program the
+ * fallback path creates, and the direct-draw program hardware canvases draw with.
+ */
 internal fun prewarmGlassRimProgram(cornerShader: GlassCornerShader) {
   runCatchingGlassRim {
     precompileRuntimeEffect(GLASS_RIM_EFFECT[cornerShader])
   }
+  prewarmGlassDirectDrawRim(cornerShader)
 }
 
-/** Compiles both non-progressive blur passes, for clamped and unclamped taps, ahead of first use. */
-internal fun prewarmGlassBlurPrograms() {
-  for (horizontal in booleanArrayOf(true, false)) {
-    for (clampToMaterial in booleanArrayOf(true, false)) {
-      runCatchingGlassRim {
-        precompileRuntimeEffect(GLASS_BLUR_EFFECT[horizontal, clampToMaterial])
-      }
-    }
+/** Compiles one non-progressive blur pass ahead of first use. */
+internal fun prewarmGlassBlurProgram(horizontal: Boolean, clampToMaterial: Boolean) {
+  runCatchingGlassRim {
+    val effect = GLASS_BLUR_EFFECT[horizontal, clampToMaterial]
+    precompileRuntimeEffect(effect)
+    precompileRuntimeEffectGpu(effect)
   }
 }
 
