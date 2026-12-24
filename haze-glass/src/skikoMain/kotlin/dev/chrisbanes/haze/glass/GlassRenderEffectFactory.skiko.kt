@@ -84,13 +84,6 @@ internal actual fun createGlassRimBrushProvider(merged: Boolean, corners: GlassC
   return runCatchingGlassRim { SkiaGlassRimBrushProvider(effect) }.getOrNull()
 }
 
-internal actual fun prewarmGlassDirectDrawRim(corners: GlassCornerShader) {
-  // Skia compiles the effect eagerly, so creating the provider compiles its program.
-  runCatchingGlassRim { createGlassRimBrushProvider(merged = false, corners = corners) }
-}
-
-internal actual fun <T> withGlassRimBrushLock(provider: GlassRimBrushProvider?, block: () -> T): T = block()
-
 internal class SkiaGlassRimBrushProvider(
   internal val effect: RuntimeEffect,
   private val builder: RuntimeShaderBuilder = RuntimeShaderBuilder(effect),

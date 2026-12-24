@@ -21,7 +21,6 @@ import dev.chrisbanes.haze.RuntimeShaderUniformProvider
 import dev.chrisbanes.haze.createMutableRuntimeShaderRenderEffect
 import dev.chrisbanes.haze.createRuntimeEffect
 import dev.chrisbanes.haze.precompileRuntimeEffect
-import dev.chrisbanes.haze.precompileRuntimeEffectGpu
 import kotlin.math.ceil
 
 internal const val GLASS_CONTENT_SHADER_NAME = "content"
@@ -408,9 +407,7 @@ internal fun prewarmGlassFusedProgram(
   circularOptics: Boolean,
 ) {
   runCatchingGlassRim {
-    val effect = GLASS_NO_DETAIL_FUSED_EFFECT[cornerShader, coverageOutset, circularOptics]
-    precompileRuntimeEffect(effect)
-    precompileRuntimeEffectGpu(effect)
+    precompileRuntimeEffect(GLASS_NO_DETAIL_FUSED_EFFECT[cornerShader, coverageOutset, circularOptics])
   }
 }
 
@@ -423,15 +420,6 @@ internal fun prewarmGlassRimProgram(cornerShader: GlassCornerShader) {
     precompileRuntimeEffect(GLASS_RIM_EFFECT[cornerShader])
   }
   prewarmGlassDirectDrawRim(cornerShader)
-}
-
-/** Compiles one non-progressive blur pass ahead of first use. */
-internal fun prewarmGlassBlurProgram(horizontal: Boolean, clampToMaterial: Boolean) {
-  runCatchingGlassRim {
-    val effect = GLASS_BLUR_EFFECT[horizontal, clampToMaterial]
-    precompileRuntimeEffect(effect)
-    precompileRuntimeEffectGpu(effect)
-  }
 }
 
 private val ResolvedRefractionProfile.uniformValue: Float

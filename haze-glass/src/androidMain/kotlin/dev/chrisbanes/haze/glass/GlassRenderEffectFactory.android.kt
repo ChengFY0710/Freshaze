@@ -23,7 +23,6 @@ import dev.chrisbanes.haze.PlatformRenderEffect
 import dev.chrisbanes.haze.RuntimeShaderUniformProvider
 import dev.chrisbanes.haze.createBlendRenderEffect
 import dev.chrisbanes.haze.createColorFilterRenderEffect
-import dev.chrisbanes.haze.precompileRuntimeShaderGpu
 import dev.chrisbanes.haze.toAndroidColorLong
 import dev.chrisbanes.haze.wrapRuntimeShaderConstruction
 
@@ -72,23 +71,6 @@ internal actual fun createGlassRimBrushProvider(merged: Boolean, corners: GlassC
     GlassCornerShader.Curvature -> if (merged) GlassDirectDrawPrograms.curvatureMergedRim else GlassDirectDrawPrograms.curvatureRim
     GlassCornerShader.CurvatureOverlapping -> if (merged) GlassDirectDrawPrograms.curvatureOverlappingMergedRim else GlassDirectDrawPrograms.curvatureOverlappingRim
   }?.let { AndroidGlassRimBrushProvider(it.shader, it.brush) }
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal actual fun prewarmGlassDirectDrawRim(corners: GlassCornerShader) {
-  runCatchingGlassRim {
-    val provider = createGlassRimBrushProvider(merged = false, corners = corners) as? AndroidGlassRimBrushProvider
-    if (provider != null) {
-      precompileRuntimeShaderGpu(provider.shader)
-    }
-  }
-}
-
-internal actual fun <T> withGlassRimBrushLock(provider: GlassRimBrushProvider?, block: () -> T): T {
-  if (provider is AndroidGlassRimBrushProvider) {
-    return synchronized(provider.shader) { block() }
-  }
-  return block()
-}
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class AndroidGlassRimBrushProvider(

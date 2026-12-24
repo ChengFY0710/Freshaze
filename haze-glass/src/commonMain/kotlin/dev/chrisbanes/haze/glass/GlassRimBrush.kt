@@ -21,16 +21,11 @@ internal expect fun createGlassRimBrushProvider(
 ): GlassRimBrushProvider?
 
 /**
- * Compiles the direct-draw rim program for [corners] ahead of first use, including its GPU
- * pipeline where the platform compiles GPU programs lazily.
+ * Compiles the direct-draw rim program for [corners] ahead of first use.
  */
-internal expect fun prewarmGlassDirectDrawRim(corners: GlassCornerShader)
-
-/**
- * Runs [block] while holding the lock that guards the direct-draw rim program behind [provider],
- * so GPU prewarming cannot snapshot a program the UI thread is concurrently updating.
- */
-internal expect fun <T> withGlassRimBrushLock(provider: GlassRimBrushProvider?, block: () -> T): T
+internal fun prewarmGlassDirectDrawRim(corners: GlassCornerShader) {
+  runCatchingGlassRim { createGlassRimBrushProvider(merged = false, corners = corners) }
+}
 
 internal expect fun DrawScope.supportsGlassRimBrush(): Boolean
 
@@ -64,12 +59,10 @@ internal fun DrawScope.recordGlassRimLayer(
   supportsDirectDrawing: Boolean,
 ): Boolean {
   var drawnDirectly = false
-  withGlassRimBrushLock(provider) {
-    recordGlassLayer(layer, size) {
-      val brush = if (supportsDirectDrawing) provider?.invoke(key) else null
-      drawnDirectly = brush != null && drawGlassRimWithBrush(brush)
-      if (!drawnDirectly) drawRect(Color.Black)
-    }
+  recordGlassLayer(layer, size) {
+    val brush = if (supportsDirectDrawing) provider?.invoke(key) else null
+    drawnDirectly = brush != null && drawGlassRimWithBrush(brush)
+    if (!drawnDirectly) drawRect(Color.Black)
   }
   return drawnDirectly
 }

@@ -9,15 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `prewarmGlassShaders` precompiles the default single-surface Glass runtime shaders for circular,
-  legacy continuous and curvature corners, its rim programs (including the direct-draw rim), the
-  non-progressive blur passes, and the progressive blur passes Haze Blur uses for gradient surfaces
-  such as top bars, ahead of their first draw. Compiling runtime shader SkSL is expensive and
-  otherwise runs on the main thread when a variant is first drawn, and on Android the GPU pipelines
-  are compiled at first draw too, so calling this from a background thread avoids those first-frame
-  stalls after switching to Glass or opening a screen with a new variant. Variants prewarm in
-  parallel, starting with the curvature programs; Glass program caches are now safe to use from
-  background prewarming and the UI thread concurrently.
+- `prewarmGlassShaders` precompiles the default single-surface Glass runtime shaders for curvature
+  and circular corners, its rim programs (including the direct-draw rim), and the progressive blur
+  passes Haze Blur uses for gradient surfaces such as top bars, ahead of their first draw.
+  Compiling runtime shader SkSL is expensive and otherwise runs on the main thread when a variant
+  is first drawn, so calling this from a background thread avoids those first-frame stalls after
+  switching to Glass or opening a screen with a new variant. Variants compile one at a time,
+  starting with the curvature programs; Glass program caches are now safe to use from background
+  prewarming and the UI thread concurrently.
 - Glass renders kyant shapes' exact continuous-curvature corners. `ContinuousCurvatureShape` takes
   per-corner `CornerSize`s, with `Dp`, pixel and percent conveniences where `50` percent makes a
   capsule, and a `CurvatureCornerStyle`. Author it with `GlassStyleScope.shape`. Masking,

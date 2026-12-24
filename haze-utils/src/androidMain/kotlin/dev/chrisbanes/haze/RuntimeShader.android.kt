@@ -42,12 +42,6 @@ public actual fun precompileRuntimeEffect(effect: PlatformRuntimeEffect) {
   effect.sharedShader()
 }
 
-@InternalHazeApi
-public actual fun precompileRuntimeEffectGpu(effect: PlatformRuntimeEffect) {
-  if (!isRuntimeShaderRenderEffectSupported()) return
-  effect.sharedShader().precompileGpu()
-}
-
 /** Returns whether the device supports Android runtime-shader render effects. */
 @ChecksSdkIntAtLeast(api = 33)
 @InternalHazeApi
@@ -170,15 +164,6 @@ internal class SharedRuntimeShader(
 
   /** A zero array of [size], shared because [RuntimeShader] copies it; callers must not write to it. */
   internal fun zeroFloats(size: Int): FloatArray = zeroArrays.getOrPut(size) { FloatArray(size) }
-
-  /**
-   * Warms the shader's GPU pipeline ahead of its first draw. The warm-up snapshots the shared
-   * shader under the same lock as [createEffect], so a concurrent [createEffect] call only waits
-   * while the snapshot is recorded, not while HWUI renders the warm-up frame.
-   */
-  fun precompileGpu() {
-    AndroidRuntimeShaderGpuWarmup.warm(shader, lock = this)
-  }
 
   @Synchronized
   fun createEffect(

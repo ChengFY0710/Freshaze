@@ -44,11 +44,6 @@ public actual fun precompileRuntimeEffect(effect: PlatformRuntimeEffect) {
 }
 
 @InternalHazeApi
-public actual fun precompileRuntimeEffectGpu(effect: PlatformRuntimeEffect) {
-  // GPU pipelines are compiled by the platform's renderer; there is no offscreen warm-up seam here.
-}
-
-@InternalHazeApi
 public actual fun createShaderRenderEffect(shader: Shader, crop: Rect?): PlatformRenderEffect =
   ImageFilter.makeShader(shader.skiaShader, crop = crop?.toIRect())
 
