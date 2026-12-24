@@ -199,8 +199,8 @@ class GlassLifecycleSimulatorTest {
         val intensity = second?.interactionRenderState(Size(16f, 16f))?.lightingIntensity ?: 0f
         assertThat(intensity).isEqualTo(if (expected.pressed) 1f else 0f)
       }
-      verifyLifecycleInvariant("Glass source keeps one live capture across group changes") {
-        assertThat((graphics.createdLayers.toSet() - graphics.releasedLayers.toSet()).size).isEqualTo(1)
+      verifyLifecycleInvariant("Glass source keeps one live capture and sampling layer across group changes") {
+        assertThat((graphics.createdLayers.toSet() - graphics.releasedLayers.toSet()).size).isEqualTo(2)
       }
     }
   }

@@ -1287,11 +1287,12 @@ internal class HazeEffectNode(
   /**
    * The layer that draws [area] as effect input, or null when there is no drawable input.
    *
-   * Source areas draw the layer of their published snapshot. [HazeInput.Content] records its own
-   * content into a reusable layer, which is not part of the source snapshot system.
+   * Source areas draw the stable sampling layer of their published snapshot, so previously
+   * recorded output keeps following source updates. [HazeInput.Content] records its own content
+   * into a reusable layer, which is not part of the source snapshot system.
    */
   internal fun drawableInputLayer(area: HazeArea): GraphicsLayer? =
-    area.drawableSnapshot?.layer ?: drawableContentInputLayer(area)
+    area.drawableSamplingLayer ?: drawableContentInputLayer(area)
 
   internal fun drawableContentInputLayer(area: HazeArea): GraphicsLayer? {
     if (explicitInput !== HazeInput.Content) return null
@@ -1312,7 +1313,7 @@ internal class HazeEffectNode(
     val snapshots = ArrayList<HazeEffectInputSnapshotEntry>(areas.size)
     for (area in areas) {
       val snapshot = area.drawableSnapshot
-      val layer = snapshot?.layer ?: drawableContentInputLayer(area) ?: continue
+      val layer = snapshot?.let { area.drawableSamplingLayer } ?: drawableContentInputLayer(area) ?: continue
       val sourceTransform = Snapshot.withoutReadObservation { sourceTransformInEffect(area) }
       snapshots += HazeEffectInputSnapshotEntry(
         areaIdentity = area,
@@ -1419,7 +1420,7 @@ private class HazeEffectInputSnapshotImpl(
     var drawableIndex = 0
     for (area in node.areas) {
       val snapshot = area.drawableSnapshot
-      val layer = snapshot?.layer ?: node.drawableContentInputLayer(area) ?: continue
+      val layer = snapshot?.let { area.drawableSamplingLayer } ?: node.drawableContentInputLayer(area) ?: continue
       val sourceTransform = Snapshot.withoutReadObservation { node.sourceTransformInEffect(area) }
       val entry = entries.getOrNull(drawableIndex++) ?: return false
       if (

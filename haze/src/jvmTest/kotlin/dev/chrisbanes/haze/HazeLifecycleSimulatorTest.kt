@@ -282,7 +282,9 @@ class HazeLifecycleSimulatorTest {
       }
       verifyLifecycleInvariant("live layers match the current owners") {
         val live = graphics.createdLayers.toSet() - graphics.releasedLayers.toSet()
-        assertThat(live).isEqualTo(setOfNotNull(area?.publishedSnapshot?.layer))
+        assertThat(live).isEqualTo(
+          setOfNotNull(area?.publishedSnapshot?.layer, area?.drawableSamplingLayer),
+        )
         assertThat(observedContentLayers.filterNot { it.isReleased }.toSet()).isEqualTo(contentLayers)
       }
       if (expected.mount == Mount.Active && expected.input == Input.Backdrop) {

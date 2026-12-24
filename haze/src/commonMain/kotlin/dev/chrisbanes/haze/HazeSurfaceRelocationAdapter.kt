@@ -56,7 +56,7 @@ internal class HazeSurfaceRelocationAdapter(
     val transform = surfaceTransform(owner) ?: return null
     return node.areas.mapNotNull { area ->
       val snapshot = area.drawableSnapshot
-      val layer = snapshot?.layer ?: node.drawableContentInputLayer(area) ?: return@mapNotNull null
+      val layer = snapshot?.let { area.drawableSamplingLayer } ?: node.drawableContentInputLayer(area) ?: return@mapNotNull null
       require(!area.isContentDrawing) { "A relocated effect cannot sample its drawing ancestor source" }
       val source = Snapshot.withoutReadObservation { node.sourceTransformInEffect(area) }
       // Apply source-to-member followed by member-to-owner, keeping both matrices unchanged.

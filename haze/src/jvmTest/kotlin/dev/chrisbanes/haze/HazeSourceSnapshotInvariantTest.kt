@@ -284,10 +284,11 @@ class HazeSourceSnapshotInvariantTest : ContextTest() {
     val node = checkNotNull(member)
     assertThat(node.surface.owner).isSameInstanceAs(owner)
     val first = requireNotNull(area.publishedSnapshot)
+    val samplingLayer = requireNotNull(area.drawableSamplingLayer)
     val firstEntries = requireNotNull(node.surfaceRelocation.inputEntries(owner.coordinates))
     assertThat(firstEntries).hasSize(1)
     assertThat(firstEntries.single().snapshot).isSameInstanceAs(first)
-    assertThat(firstEntries.single().layer).isSameInstanceAs(first.layer)
+    assertThat(firstEntries.single().layer).isSameInstanceAs(samplingLayer)
     assertThat(first.retired).isFalse()
 
     runOnIdle { color.value = Color.Blue }
@@ -299,7 +300,7 @@ class HazeSourceSnapshotInvariantTest : ContextTest() {
     val secondEntries = requireNotNull(node.surfaceRelocation.inputEntries(owner.coordinates))
     assertThat(secondEntries).hasSize(1)
     assertThat(secondEntries.single().snapshot).isSameInstanceAs(second)
-    assertThat(secondEntries.single().layer).isSameInstanceAs(second.layer)
+    assertThat(secondEntries.single().layer).isSameInstanceAs(samplingLayer)
     assertThat(secondEntries.single().layer).isNotSameInstanceAs(first.layer)
     assertThat(second.retired).isFalse()
   }

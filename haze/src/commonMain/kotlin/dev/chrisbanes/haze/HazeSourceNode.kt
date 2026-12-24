@@ -403,6 +403,14 @@ internal class HazeSourceNode(
         }
 
         area.contentVersion = snapshot.contentVersion
+        // Re-record the stable sampling layer before retiring the previous snapshot, so layers
+        // that already captured effect output keep following the newest source content.
+        area.updateSamplingLayer(
+          owner = graphicsContext,
+          snapshot = snapshot,
+          density = this,
+          layoutDirection = layoutDirection,
+        )
         area.publish(snapshot)
 
         // Now we draw the same published snapshot into the window canvas

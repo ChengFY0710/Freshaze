@@ -20,14 +20,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 
 /** Creates and remembers a [HazeState] for coordinating Haze sources and effects. */
@@ -222,6 +227,47 @@ internal class HazeArea {
       return publishedSnapshot?.takeIf { it.isDrawable }
     }
 
+  private var samplingLayer: GraphicsLayer? = null
+  private var samplingLayerOwner: GraphicsContext? = null
+
+  /**
+   * Stable layer that consumers sample. Its display list references the latest published
+   * snapshot's immutable layer, so output recorded before a source update (retained effect output,
+   * replayed animation frames) keeps showing the newest source content without being redrawn.
+   */
+  internal val drawableSamplingLayer: GraphicsLayer?
+    get() {
+      if (drawableSnapshot == null) return null
+      return samplingLayer?.takeUnless { it.isReleased }
+    }
+
+  /**
+   * Re-records the stable [samplingLayer] to draw [snapshot]'s immutable layer. The layer object is
+   * reused across generations so layers that already reference it update in place when the source
+   * publishes new content.
+   */
+  internal fun updateSamplingLayer(
+    owner: GraphicsContext,
+    snapshot: HazeSourceSnapshot,
+    density: Density,
+    layoutDirection: LayoutDirection,
+  ) {
+    val layer = samplingLayer?.takeUnless { it.isReleased }
+      ?: owner.createGraphicsLayer().also {
+        samplingLayer = it
+        samplingLayerOwner = owner
+      }
+    layer.record(density, layoutDirection, snapshot.layer.size) {
+      drawLayer(snapshot.layer)
+    }
+  }
+
+  private fun releaseSamplingLayer() {
+    samplingLayer?.let { layer -> samplingLayerOwner?.releaseGraphicsLayer(layer) }
+    samplingLayer = null
+    samplingLayerOwner = null
+  }
+
   private val snapshotConsumers = mutableSetOf<HazeSnapshotConsumer>()
 
   internal fun addSnapshotConsumer(consumer: HazeSnapshotConsumer) {
@@ -265,6 +311,7 @@ internal class HazeArea {
     HazeLogger.d("HazeArea") { "Releasing snapshot generation ${snapshot.generation}: $this" }
     snapshot.retire()
     snapshot.release()
+    releaseSamplingLayer()
   }
 
   /** The snapshot being recorded by `HazeSourceNode`, while its layer record is running. */
