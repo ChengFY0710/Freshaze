@@ -1499,9 +1499,9 @@ internal fun createRetainedGlassOpticalRenderEffect(
     inputs = arrayOf(null),
   )
 
-private val GLASS_OPTICAL_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildOptical(continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping) }
-private val GLASS_INTERACTION_OPTICAL_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildOptical(interactive = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping) }
+private val GLASS_OPTICAL_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildOptical(continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+private val GLASS_INTERACTION_OPTICAL_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildOptical(interactive = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
 private val GLASS_INTERACTION_OUTPUT_EFFECT by lazy(LazyThreadSafetyMode.NONE) {
   createRuntimeEffect(GlassShaders.buildInteractionOutputComposite())
 }
-private val GLASS_MERGED_OPTICAL_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildOptical(merged = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping) }
+private val GLASS_MERGED_OPTICAL_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildOptical(merged = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }

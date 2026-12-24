@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.util.fastCoerceIn
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -24,8 +25,22 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.withSign
 
+/** Which corner model a [CornerRadii] describes. */
+internal enum class CornerFamily {
+  /** Circular corners, and the legacy superellipse continuous corners. */
+  Legacy,
+
+  /** Exact continuous-curvature Bezier corners, as kyant shapes draws them. */
+  Curvature,
+}
+
 /**
  * Physical corner radii, with each corner's effective continuous-corner smoothing (`0` circular).
+ *
+ * [family] selects the corner model: [CornerFamily.Legacy] corners use the radii as they are (with
+ * smoothing selecting circular or superellipse corners), while [CornerFamily.Curvature] corners
+ * hold each corner's clamped radius with zero smoothing and draw kyant shapes' exact Bezier corner
+ * for the resolved size and radii.
  */
 internal data class CornerRadii(
   val topLeft: Float,
@@ -36,15 +51,24 @@ internal data class CornerRadii(
   val topRightSmoothing: Float = 0f,
   val bottomRightSmoothing: Float = 0f,
   val bottomLeftSmoothing: Float = 0f,
+  val family: CornerFamily = CornerFamily.Legacy,
 ) {
   fun isZero(): Boolean = topLeft == 0f && topRight == 0f && bottomRight == 0f && bottomLeft == 0f
 
+  /** Whether these corners use kyant shapes' exact curved-corner construction. */
+  val isCurvature: Boolean get() = family == CornerFamily.Curvature
+
+  /** Legacy circular corners: no smoothing, and not the curvature family. */
   val isCircular: Boolean
-    get() = topLeftSmoothing == 0f && topRightSmoothing == 0f &&
+    get() = family == CornerFamily.Legacy &&
+      topLeftSmoothing == 0f && topRightSmoothing == 0f &&
       bottomRightSmoothing == 0f && bottomLeftSmoothing == 0f
 
-  /** Whether any corner is smoothed, which selects the continuous shader variant. */
+  /** Whether any corner is non-circular, which selects a continuous shader variant. */
   val isContinuous: Boolean get() = !isCircular
+
+  /** Legacy corners with smoothing, which the superellipse continuous shader models. */
+  val isLegacyContinuous: Boolean get() = family == CornerFamily.Legacy && !isCircular
 
   fun withoutSmoothing(): CornerRadii =
     copy(topLeftSmoothing = 0f, topRightSmoothing = 0f, bottomRightSmoothing = 0f, bottomLeftSmoothing = 0f)
@@ -128,6 +152,84 @@ internal fun CornerBasedShape?.resolveCornerRadiiPx(
   ?: GlassDefaults.continuousShape.toCornerRadiiPx(layerSize, density, layoutDirection)
     .takeIf { it.isFiniteAndNonNegative() }
   ?: CornerRadii.zero
+
+/**
+ * Resolves a [ContinuousCurvatureShape] at [layerSize] exactly as kyant shapes resolves its
+ * corners: each corner size clamps independently to `minDimension / 2`, and start/end corners follow
+ * layout direction. Returns null when a corner size resolves to a non-finite value.
+ *
+ * A [CurvatureCornerStyle.Circular] shape, or a [CurvatureCornerStyle.Continuous] square whose
+ * corners all reach half its side, resolves to legacy circular corners so it renders with the exact
+ * circular shaders. Every other continuous shape resolves to the curvature family.
+ */
+internal fun ContinuousCurvatureShape.toValidCornerRadiiPxOrNull(
+  layerSize: Size,
+  density: Density,
+  layoutDirection: LayoutDirection,
+): CornerRadii? {
+  val topStartPx = topStart.toPx(layerSize, density)
+  val topEndPx = topEnd.toPx(layerSize, density)
+  val bottomEndPx = bottomEnd.toPx(layerSize, density)
+  val bottomStartPx = bottomStart.toPx(layerSize, density)
+  if (
+    !topStartPx.isFinite() || !topEndPx.isFinite() ||
+    !bottomEndPx.isFinite() || !bottomStartPx.isFinite()
+  ) {
+    return null
+  }
+  val maxRadius = layerSize.minDimension * 0.5f
+  val topStart = topStartPx.fastCoerceIn(0f, maxRadius)
+  val topEnd = topEndPx.fastCoerceIn(0f, maxRadius)
+  val bottomEnd = bottomEndPx.fastCoerceIn(0f, maxRadius)
+  val bottomStart = bottomStartPx.fastCoerceIn(0f, maxRadius)
+  val topLeft: Float
+  val topRight: Float
+  val bottomRight: Float
+  val bottomLeft: Float
+  when (layoutDirection) {
+    LayoutDirection.Ltr -> {
+      topLeft = topStart
+      topRight = topEnd
+      bottomRight = bottomEnd
+      bottomLeft = bottomStart
+    }
+
+    LayoutDirection.Rtl -> {
+      topLeft = topEnd
+      topRight = topStart
+      bottomRight = bottomStart
+      bottomLeft = bottomEnd
+    }
+  }
+  val circular = style == CurvatureCornerStyle.Circular ||
+    (
+      layerSize.width == layerSize.height && topLeft >= maxRadius && topRight >= maxRadius &&
+        bottomRight >= maxRadius && bottomLeft >= maxRadius
+      )
+  return if (circular) {
+    CornerRadii(topLeft, topRight, bottomRight, bottomLeft)
+  } else {
+    CornerRadii(topLeft, topRight, bottomRight, bottomLeft, family = CornerFamily.Curvature)
+  }
+}
+
+/**
+ * Resolves any Glass shape to corner radii, falling back from an invalid or missing shape to
+ * [GlassDefaults.continuousShape], then to square corners.
+ */
+internal fun GlassStyleShape?.resolveCornerRadiiPx(
+  layerSize: Size,
+  density: Density,
+  layoutDirection: LayoutDirection,
+): CornerRadii = when (this) {
+  is GlassStyleShape.Legacy -> shape.resolveCornerRadiiPx(layerSize, density, layoutDirection)
+  is GlassStyleShape.Curvature -> shape.toValidCornerRadiiPxOrNull(layerSize, density, layoutDirection)
+    ?.takeIf { it.isFiniteAndNonNegative() }
+    ?: GlassDefaults.continuousShape.toCornerRadiiPx(layerSize, density, layoutDirection)
+      .takeIf { it.isFiniteAndNonNegative() }
+    ?: CornerRadii.zero
+  null -> GlassDefaults.continuousShape.resolveCornerRadiiPx(layerSize, density, layoutDirection)
+}
 
 /**
  * Applies Compose's per-side and Skia's per-edge radius normalization, then fits [smoothing] to the
@@ -219,9 +321,25 @@ private fun normalizedPhysicalCornerRadiiPx(
 /**
  * Interpolates radii and smoothing, following [fraction] through overshoot while keeping radii
  * non-negative and smoothing in `0..1`. Refit the result with [fitSmoothingTo].
+ *
+ * Corners interpolate within a family: curvature corners interpolate their radii (no smoothing
+ * exists in that model). Across families the result switches discretely to [to] from `0.5f`, as
+ * Compose does for shapes that cannot interpolate, since there is no exact intermediate curve.
  */
 internal fun lerp(from: CornerRadii, to: CornerRadii, fraction: Float): CornerRadii {
   fun lerp(start: Float, stop: Float) = start + (stop - start) * fraction
+  if (from.family != to.family) {
+    return if (fraction < 0.5f) from else to
+  }
+  if (from.isCurvature) {
+    return CornerRadii(
+      topLeft = lerp(from.topLeft, to.topLeft).coerceAtLeast(0f),
+      topRight = lerp(from.topRight, to.topRight).coerceAtLeast(0f),
+      bottomRight = lerp(from.bottomRight, to.bottomRight).coerceAtLeast(0f),
+      bottomLeft = lerp(from.bottomLeft, to.bottomLeft).coerceAtLeast(0f),
+      family = CornerFamily.Curvature,
+    )
+  }
   return CornerRadii(
     topLeft = lerp(from.topLeft, to.topLeft).coerceAtLeast(0f),
     topRight = lerp(from.topRight, to.topRight).coerceAtLeast(0f),
@@ -287,6 +405,19 @@ internal fun continuousCornerExponent(smoothing: Float): Float {
  * circular shaders.
  */
 internal fun CornerRadii.fitSmoothingTo(size: Size): CornerRadii {
+  if (isCurvature) {
+    // Curvature corners only clamp each radius to kyant's limit; their curvature is never removed.
+    val maxRadius = size.minDimension * 0.5f
+    if (topLeft <= maxRadius && topRight <= maxRadius && bottomRight <= maxRadius && bottomLeft <= maxRadius) {
+      return this
+    }
+    return copy(
+      topLeft = topLeft.coerceIn(0f, maxRadius),
+      topRight = topRight.coerceIn(0f, maxRadius),
+      bottomRight = bottomRight.coerceIn(0f, maxRadius),
+      bottomLeft = bottomLeft.coerceIn(0f, maxRadius),
+    )
+  }
   if (isCircular) return this
   if (!isRadiusDisjoint(size)) return withoutSmoothing()
   val top = edgeSmoothingLimit(size.width, topLeft, topRight)
@@ -318,6 +449,34 @@ internal fun CornerRadii.isRadiusDisjoint(size: Size, slack: Float = 0f): Boolea
   val height = size.height + slack
   return topLeft + topRight <= width && bottomLeft + bottomRight <= width &&
     topLeft + bottomLeft <= height && topRight + bottomRight <= height
+}
+
+/**
+ * Whether a diagonal pair of this shape's corner boxes can overlap in [size].
+ *
+ * Legacy corners use their extents, which are square boxes. Curvature corners compare each box's
+ * anisotropic reach along each edge; kyant's parameterization keeps adjacent boxes apart. The
+ * shaders evaluate both diagonal corners wherever their boxes overlap.
+ */
+internal fun CornerRadii.diagonalBoxesOverlap(size: Size): Boolean {
+  if (isCurvature) {
+    val corners = CurvatureCornerBuilder.cornersFor(size, this)
+    val topLeft = corners[0]
+    val topRight = corners[1]
+    val bottomRight = corners[2]
+    val bottomLeft = corners[3]
+    return (
+      topLeft.extentX + bottomRight.extentX > size.width &&
+        topLeft.extentY + bottomRight.extentY > size.height
+      ) ||
+      (
+        topRight.extentX + bottomLeft.extentX > size.width &&
+          topRight.extentY + bottomLeft.extentY > size.height
+        )
+  }
+  val extents = extents()
+  val span = size.maxDimension
+  return extents.topLeft + extents.bottomRight > span || extents.topRight + extents.bottomLeft > span
 }
 
 private fun edgeSmoothingLimit(length: Float, first: Float, second: Float): Float {
@@ -352,8 +511,21 @@ internal fun CornerRadii.toPath(size: Size): Path = Path().apply {
   addContinuousRoundRect(Rect(Offset.Zero, size), this@toPath)
 }
 
-/** Adds [radii] in [rect]; circular corners use [Path.addRoundRect]. */
+/**
+ * Adds [radii] in [rect]. Circular corners use [Path.addRoundRect], curvature corners use kyant's
+ * exact cubic Bezier path, and legacy smoothed corners use the superellipse polyline.
+ */
 internal fun Path.addContinuousRoundRect(rect: Rect, radii: CornerRadii) {
+  if (radii.isCurvature) {
+    addContinuousCurvatureRoundRect(
+      rect = rect,
+      topLeft = radii.topLeft,
+      topRight = radii.topRight,
+      bottomRight = radii.bottomRight,
+      bottomLeft = radii.bottomLeft,
+    )
+    return
+  }
   if (radii.isCircular) {
     addRoundRect(radii.toRoundRect(rect.size).translate(rect.topLeft))
     return

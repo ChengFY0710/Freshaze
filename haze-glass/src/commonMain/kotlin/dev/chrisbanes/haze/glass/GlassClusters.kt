@@ -5,7 +5,6 @@
 
 package dev.chrisbanes.haze.glass
 
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -95,7 +94,7 @@ internal data class GlassMemberSnapshot(
   val sourceSelection: Set<Any> = emptySet(),
   val sampleLayoutRect: Rect = layoutRect,
   val groupKey: Any? = null,
-  val shape: CornerBasedShape? = null,
+  val shape: GlassStyleShape? = null,
   val interactionTransform: HazeEffectContentTransform? = null,
   val transformPivot: GlassTransformPivot = GlassTransformPivot.Pointer,
   /** The member's own static light, resolved against its drawn rect when it merges. */

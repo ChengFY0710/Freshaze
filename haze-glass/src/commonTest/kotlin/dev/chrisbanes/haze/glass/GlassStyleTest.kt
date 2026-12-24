@@ -456,7 +456,7 @@ class GlassStyleTest {
     assertThat(resolved.tint).isEqualTo(Color.Blue)
     assertThat(resolved.alpha).isEqualTo(0.75f)
     assertThat(resolved.contrast).isEqualTo(0.25f)
-    assertThat(resolved.shape).isEqualTo(GlassDefaults.continuousShape)
+    assertThat(resolved.shape).isEqualTo(GlassStyleShape.Legacy(GlassDefaults.continuousShape))
   }
 
   @Test
@@ -815,7 +815,7 @@ class GlassStyleTest {
     assertThat(resolveGlassStyleValues(GlassStyle.regular, GlassStyle.clear, GlassSystemAppearance.Dark).whitePoint)
       .isEqualTo(resolveGlassStyleValues(GlassStyle, GlassStyle.clear, GlassSystemAppearance.Dark).whitePoint)
     listOf(laterWrite, laterBuiltIn).forEach { resolved ->
-      assertThat(resolved.shape).isEqualTo(RoundedCornerShape(28.dp))
+      assertThat(resolved.shape).isEqualTo(GlassStyleShape.Legacy(RoundedCornerShape(28.dp)))
       assertThat(resolved.backgroundColor).isEqualTo(Color.Red)
       assertThat(resolved.tint).isEqualTo(Color.Blue)
       assertThat(resolved.alpha).isEqualTo(0.4f)
@@ -869,7 +869,7 @@ class GlassStyleTest {
       assertThat(resolved.whitePoint).isEqualTo(expected.whitePoint)
       assertThat(resolved.chromaMultiplier).isEqualTo(expected.chromaMultiplier)
       assertThat(resolved.contentNormalBlend).isEqualTo(expected.contentNormalBlend)
-      assertThat(resolved.shape).isEqualTo(RoundedCornerShape(28.dp))
+      assertThat(resolved.shape).isEqualTo(GlassStyleShape.Legacy(RoundedCornerShape(28.dp)))
       assertThat(resolved.backgroundColor).isEqualTo(Color.Red)
       assertThat(resolved.tint).isEqualTo(Color.Blue)
       assertThat(resolved.alpha).isEqualTo(0.45f)
@@ -963,7 +963,25 @@ class GlassStyleTest {
       explicitStyle = GlassStyle { shape(continuous) },
     )
 
-    assertThat(resolved.shape).isSameInstanceAs(continuous)
+    assertThat((resolved.shape as GlassStyleShape.Legacy).shape).isSameInstanceAs(continuous)
+  }
+
+  @Test
+  fun shape_curvatureShapeIsStoredAndResolvesCurvatureCorners() {
+    val curvature = ContinuousCurvatureShape(20.dp, style = CurvatureCornerStyle.Continuous)
+    val resolved = resolveGlassStyleValues(
+      localStyle = GlassStyle,
+      explicitStyle = GlassStyle { shape(curvature) },
+    )
+
+    assertThat((resolved.shape as GlassStyleShape.Curvature).shape).isSameInstanceAs(curvature)
+    val radii = resolved.shape.resolveCornerRadiiPx(
+      androidx.compose.ui.geometry.Size(200f, 100f),
+      androidx.compose.ui.unit.Density(1f),
+      androidx.compose.ui.unit.LayoutDirection.Ltr,
+    )
+    assertThat(radii.isCurvature).isTrue()
+    assertThat(radii.topLeft).isEqualTo(20f)
   }
 
   @Test
@@ -972,7 +990,7 @@ class GlassStyleTest {
     val end = ContinuousRoundedCornerShape(30f, smoothing = 0.8f)
     val midpoint = androidx.compose.ui.graphics.Interpolatable.lerp(start, end, 0.5f) as ContinuousRoundedCornerShape
     val resolved = resolveGlassStyleValues(GlassStyle, GlassStyle { shape(midpoint) })
-    assertThat(resolved.shape).isSameInstanceAs(midpoint)
+    assertThat((resolved.shape as GlassStyleShape.Legacy).shape).isSameInstanceAs(midpoint)
     assertThat(
       resolved.shape.resolveCornerRadiiPx(
         androidx.compose.ui.geometry.Size(200f, 100f),
@@ -995,7 +1013,7 @@ class GlassStyleTest {
       explicitStyle = GlassStyle { shape(RoundedCornerShape(8.dp)) },
     )
 
-    assertThat(resolved.shape).isEqualTo(RoundedCornerShape(8.dp))
+    assertThat(resolved.shape).isEqualTo(GlassStyleShape.Legacy(RoundedCornerShape(8.dp)))
   }
 
   /** Local and explicit Styles covering explicit built-ins and a custom Style inheriting Regular. */
@@ -1078,7 +1096,7 @@ class GlassStyleTest {
   fun shape_unauthoredUsesContinuousDefault() {
     for (appearance in GlassSystemAppearance.entries) {
       for ((local, explicit) in defaultResolutions) {
-        val shape = resolveGlassStyleValues(local, explicit, appearance).shape
+        val shape = (resolveGlassStyleValues(local, explicit, appearance).shape as GlassStyleShape.Legacy).shape
         assertThat(shape).isSameInstanceAs(GlassDefaults.continuousShape)
         assertThat(shape).isEqualTo(ContinuousRoundedCornerShape(16.dp, smoothing = 1f))
       }
@@ -1114,7 +1132,7 @@ class GlassStyleTest {
           resolveGlassStyleValues(GlassStyle { shape(RoundedCornerShape(3.dp)) }, builtIn.then(shapeStyle)),
         )
         for (values in resolutions) {
-          assertThat(values.shape).isSameInstanceAs(authored)
+          assertThat((values.shape as GlassStyleShape.Legacy).shape).isSameInstanceAs(authored)
         }
       }
     }

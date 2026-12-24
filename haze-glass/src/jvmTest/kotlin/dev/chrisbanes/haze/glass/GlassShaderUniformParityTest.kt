@@ -47,12 +47,12 @@ class GlassShaderUniformParityTest {
         val optical = params.opticalEffectKey()
         val detail = if (sharpDetail) params.refractionDetailEffectKey() else null
         val interaction = if (interactive) interactionUniforms else null
-        val source = GlassShaders.buildFused(interactive, sharpDetail, merged, corner.isContinuous, outset, corner.isOverlapping)
+        val source = GlassShaders.buildFused(interactive, sharpDetail, merged, corner.isLegacyContinuous, outset, corner.isOverlapping, corner.isCurvature)
         verify("fused $variant sharpDetail=$sharpDetail", source) {
           setFusedUniforms(optical, detail, interaction, circularOptics = false, MergedFieldUniformScratch())
         }
         if (corner.isContinuous) {
-          val circular = GlassShaders.buildFusedWithCircularOptics(interactive, sharpDetail, merged, outset, corner.isOverlapping)
+          val circular = GlassShaders.buildFusedWithCircularOptics(interactive, sharpDetail, merged, outset, corner.isOverlapping, corner.isCurvature)
           verify("fused circular optics $variant sharpDetail=$sharpDetail", circular) {
             setFusedUniforms(optical, detail, interaction, circularOptics = true, MergedFieldUniformScratch())
           }
@@ -65,7 +65,7 @@ class GlassShaderUniformParityTest {
   fun opticalShaders_compileAndMatchUploads() {
     for (variant in opticalVariants()) {
       val (merged, corner, outset, interactive) = variant
-      val source = GlassShaders.buildOptical(interactive, merged, corner.isContinuous, outset, corner.isOverlapping)
+      val source = GlassShaders.buildOptical(interactive, merged, corner.isLegacyContinuous, outset, corner.isOverlapping, corner.isCurvature)
       verify("optical $variant", source) {
         val key = params(merged, corner, outset).opticalEffectKey()
         if (interactive) {
@@ -84,13 +84,13 @@ class GlassShaderUniformParityTest {
       val key = params(merged, corner, outset).refractionDetailEffectKey()
       val interaction = if (interactive) interactionUniforms else null
       for (coverageOnly in booleans) {
-        val source = GlassShaders.buildRefractionDetail(interactive, coverageOnly, merged, corner.isContinuous, outset, corner.isOverlapping)
+        val source = GlassShaders.buildRefractionDetail(interactive, coverageOnly, merged, corner.isLegacyContinuous, outset, corner.isOverlapping, corner.isCurvature)
         verify("refraction detail $variant coverageOnly=$coverageOnly", source) {
           setRefractionDetailStageUniforms(key, interaction, MergedFieldUniformScratch())
         }
       }
       if (corner.isContinuous) {
-        val circular = GlassShaders.buildRefractionDetailWithCircularOptics(interactive, merged, outset, corner.isOverlapping)
+        val circular = GlassShaders.buildRefractionDetailWithCircularOptics(interactive, merged, outset, corner.isOverlapping, corner.isCurvature)
         verify("refraction detail circular optics $variant", circular) {
           setRefractionDetailStageUniforms(key, interaction, MergedFieldUniformScratch(), circularOptics = true)
         }
@@ -102,7 +102,7 @@ class GlassShaderUniformParityTest {
   fun rimShaders_compileAndMatchRenderEffectAndBrushUploads() {
     for (merged in booleans) {
       for (corner in GlassCornerShader.entries) {
-        val source = GlassShaders.buildRim(merged, corner.isContinuous, corner.isOverlapping)
+        val source = GlassShaders.buildRim(merged, corner.isLegacyContinuous, corner.isOverlapping, corner.isCurvature)
         val key = params(merged, corner).rimEffectKey()
         verify("rim render effect merged=$merged corner=$corner", source) {
           setRimUniforms(key, rasterized = true)
@@ -119,7 +119,7 @@ class GlassShaderUniformParityTest {
   fun interactionShaders_compileAndMatchUploads() {
     for (merged in booleans) {
       for (corner in GlassCornerShader.entries) {
-        val source = GlassShaders.buildInteractionLighting(merged, corner.isContinuous, corner.isOverlapping)
+        val source = GlassShaders.buildInteractionLighting(merged, corner.isLegacyContinuous, corner.isOverlapping, corner.isCurvature)
         val params = params(merged, corner)
         val key = GlassInteractionLightingKey(params.coordinates, params.edgeSoftnessPx, params.cornerRadii, params.mergedField)
         verify("interaction lighting merged=$merged corner=$corner", source) {
@@ -135,7 +135,7 @@ class GlassShaderUniformParityTest {
   @Test
   fun mergedBackgroundShaders_compileAndMatchUploads() {
     for (corner in GlassCornerShader.entries) {
-      val source = GlassShaders.buildMergedBackground(corner.isContinuous, corner.isOverlapping)
+      val source = GlassShaders.buildMergedBackground(corner.isLegacyContinuous, corner.isOverlapping, corner.isCurvature)
       val params = params(merged = true, corner)
       val uniforms = ArrayCapturingUniforms()
       compile("merged background corner=$corner", source).use { effect ->
@@ -233,6 +233,9 @@ class GlassShaderUniformParityTest {
       GlassCornerShader.Circular -> CornerRadii(10f, 10f, 10f, 10f)
       GlassCornerShader.Continuous -> CornerRadii(10f, 10f, 10f, 10f, 1f, 1f, 1f, 1f)
       GlassCornerShader.Overlapping -> CornerRadii(44f, 0f, 44f, 0f, 1f, 0f, 1f, 0f)
+      GlassCornerShader.Curvature -> CornerRadii(10f, 10f, 10f, 10f, family = CornerFamily.Curvature)
+      // Radii beyond half the shortest side make opposite corners' boxes overlap.
+      GlassCornerShader.CurvatureOverlapping -> CornerRadii(60f, 0f, 60f, 0f, family = CornerFamily.Curvature)
     }
     val field = if (merged) {
       mergedField(

@@ -122,6 +122,85 @@ class GlassShadersTest {
     assertThat(GlassShaders.buildOptical()).contains("vec2 gradient = edgeRefractionGradient(localCoord, size, radii);")
   }
 
+  @Test
+  fun curvatureShaders_declareCornerCurveUniforms() {
+    val single = mapOf(
+      "fused" to GlassShaders.buildFused(curvature = true),
+      "optical" to GlassShaders.buildOptical(curvature = true),
+      "detail" to GlassShaders.buildRefractionDetail(curvature = true),
+      "rim" to GlassShaders.buildRim(curvature = true),
+      "lighting" to GlassShaders.buildInteractionLighting(curvature = true),
+      "fused-circular-optics" to GlassShaders.buildFusedWithCircularOptics(curvature = true),
+      "detail-circular-optics" to GlassShaders.buildRefractionDetailWithCircularOptics(curvature = true),
+    )
+    single.forEach { (name, shader) ->
+      assertThat(shader, name).contains("uniform float4 cornerCurves[16];")
+      assertThat(shader, name).contains("vec3 curvatureCorner(")
+      assertThat(shader, name).doesNotContain("cornerExponents")
+      assertThat(shader, name).doesNotContain("memberCornerCurves")
+    }
+    val merged = mapOf(
+      "fused" to GlassShaders.buildFused(merged = true, curvature = true),
+      "optical" to GlassShaders.buildOptical(merged = true, curvature = true),
+      "detail" to GlassShaders.buildRefractionDetail(merged = true, curvature = true),
+      "rim" to GlassShaders.buildRim(merged = true, curvature = true),
+      "lighting" to GlassShaders.buildInteractionLighting(merged = true, curvature = true),
+      "background" to GlassShaders.buildMergedBackground(curvature = true),
+      "fused-circular-optics" to GlassShaders.buildFusedWithCircularOptics(merged = true, curvature = true),
+      "detail-circular-optics" to GlassShaders.buildRefractionDetailWithCircularOptics(merged = true, curvature = true),
+    )
+    merged.forEach { (name, shader) ->
+      assertThat(shader, name).contains("uniform float4 memberCornerCurves[64];")
+      assertThat(shader, name).contains("uniform float4 memberCornerKinds[4];")
+      assertThat(shader, name).contains("uniform float4 memberCornerExponents[4];")
+      assertThat(shader, name).doesNotContain("uniform float4 cornerCurves[16];")
+    }
+    // Legacy continuous variants stay on the superellipse uniforms and never carry curvature data.
+    for (shader in listOf(
+      GlassShaders.buildFused(continuous = true),
+      GlassShaders.buildOptical(merged = true, continuous = true),
+      GlassShaders.buildRim(merged = true, continuous = true),
+      GlassShaders.buildFusedWithCircularOptics(merged = true),
+    )) {
+      assertThat(shader).doesNotContain("CornerCurves")
+      assertThat(shader).doesNotContain("memberCornerKinds")
+    }
+    // Circular-optics curvature programs keep their silhouette uniforms and the renamed circular radii.
+    val circularOptics = GlassShaders.buildFusedWithCircularOptics(curvature = true)
+    assertThat(circularOptics).contains("uniform vec4 circularCornerRadii;")
+    assertThat(circularOptics).contains("uniform vec4 cornerRadii;")
+    assertThat(circularOptics).contains("float outputSd = silhouetteSd(localCoord, materialSize, cornerRadii);")
+  }
+
+  @Test
+  fun curvatureShaders_takeExactCornerNormalsForRefraction() {
+    val shader = GlassShaders.buildRefractionDetail(curvature = true)
+    assertThat(shader).contains("vec2 curvatureGradient(vec2 localCoord, vec2 size, vec4 radii, float blendWidth)")
+    assertThat(shader).contains("vec2 edgeRefractionGradient(vec2 localCoord, vec2 size, vec4 radii) {\n      return curvatureGradient(localCoord, size, radii, max(sampleStep * 0.5, 0.01));")
+    assertThat(shader).doesNotContain("roundedCornerSd(")
+    val merged = GlassShaders.buildRefractionDetail(merged = true, curvature = true)
+    assertThat(merged).contains("vec2 memberEdgeRefractionGradient(int member, vec2 localCoord, vec2 size, vec4 radii)")
+    assertThat(merged).contains("memberCornerField")
+  }
+
+  @Test
+  fun mergedCurvatureShaders_avoidDynamicUniformArraySubscripts() {
+    // SkSL only allows uniform array subscripts that are constants or loop indices, so member curves
+    // are read through constant-index accessors.
+    for (shader in listOf(
+      GlassShaders.buildFused(merged = true, curvature = true),
+      GlassShaders.buildOptical(merged = true, curvature = true),
+      GlassShaders.buildRefractionDetail(merged = true, curvature = true),
+      GlassShaders.buildRim(merged = true, curvature = true),
+      GlassShaders.buildFusedWithCircularOptics(merged = true, curvature = true),
+    )) {
+      assertThat(shader).doesNotContain("memberCornerCurves[member")
+      assertThat(shader).doesNotContain("memberCornerCurves[base")
+      assertThat(shader).contains("vec4 memberCurve0(int member) {")
+      assertThat(shader).contains("vec4 memberKinds(int member) {")
+    }
+  }
+
   private fun String.occurrences(needle: String): Int = windowed(needle.length).count { it == needle }
 
   @Test

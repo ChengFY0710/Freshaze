@@ -264,12 +264,13 @@ internal fun RuntimeShaderUniformProvider.setGlassBlurUniforms(
 }
 
 /**
- * A shader family compiled lazily per variant: circular or continuous corners, and with or without
- * the edge coverage outset (#1775), which only surfaces covering their node-bound edges compile.
- * Fused programs also have continuous corners with circular optics (#1766), from [circularOpticsSource].
+ * A shader family compiled lazily per variant: circular, legacy continuous, or curvature corners,
+ * and with or without the edge coverage outset (#1775), which only surfaces covering their
+ * node-bound edges compile. Fused programs also have continuous and curvature corners with
+ * circular optics (#1766), from [circularOpticsSource].
  */
 internal class GlassProgram(
-  private val circularOpticsSource: ((overlapping: Boolean, coverageOutset: Boolean) -> String)? = null,
+  private val circularOpticsSource: ((corners: GlassCornerShader, coverageOutset: Boolean) -> String)? = null,
   private val source: (corners: GlassCornerShader, coverageOutset: Boolean) -> String,
 ) {
   private val circular by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Circular, false)) }
@@ -278,10 +279,18 @@ internal class GlassProgram(
   private val continuousOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Continuous, true)) }
   private val overlapping by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Overlapping, false)) }
   private val overlappingOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Overlapping, true)) }
-  private val circularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(false, false)) }
-  private val circularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(false, true)) }
-  private val overlappingCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(true, false)) }
-  private val overlappingCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(true, true)) }
+  private val curvature by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Curvature, false)) }
+  private val curvatureOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.Curvature, true)) }
+  private val curvatureOverlapping by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.CurvatureOverlapping, false)) }
+  private val curvatureOverlappingOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(source(GlassCornerShader.CurvatureOverlapping, true)) }
+  private val circularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Continuous, false)) }
+  private val circularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Continuous, true)) }
+  private val overlappingCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Overlapping, false)) }
+  private val overlappingCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Overlapping, true)) }
+  private val curvatureCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Curvature, false)) }
+  private val curvatureCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.Curvature, true)) }
+  private val curvatureOverlappingCircularOptics by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.CurvatureOverlapping, false)) }
+  private val curvatureOverlappingCircularOpticsOutset by lazy(LazyThreadSafetyMode.NONE) { createRuntimeEffect(checkNotNull(circularOpticsSource)(GlassCornerShader.CurvatureOverlapping, true)) }
 
   operator fun get(
     corners: GlassCornerShader,
@@ -299,12 +308,24 @@ internal class GlassProgram(
       coverageOutset -> overlappingOutset
       else -> overlapping
     }
+    GlassCornerShader.Curvature -> when {
+      circularOptics -> if (coverageOutset) curvatureCircularOpticsOutset else curvatureCircularOptics
+      coverageOutset -> curvatureOutset
+      else -> curvature
+    }
+    GlassCornerShader.CurvatureOverlapping -> when {
+      circularOptics -> if (coverageOutset) curvatureOverlappingCircularOpticsOutset else curvatureOverlappingCircularOptics
+      coverageOutset -> curvatureOverlappingOutset
+      else -> curvatureOverlapping
+    }
   }
 }
 
 private fun fusedProgram(interactionOptics: Boolean = false, sharpDetail: Boolean = true, merged: Boolean = false) =
-  GlassProgram({ overlapping, outset -> GlassShaders.buildFusedWithCircularOptics(interactionOptics, sharpDetail, merged, outset, overlapping) }) { corners, outset ->
-    GlassShaders.buildFused(interactionOptics, sharpDetail, merged, corners.isContinuous, outset, corners.isOverlapping)
+  GlassProgram({ corners, outset ->
+    GlassShaders.buildFusedWithCircularOptics(interactionOptics, sharpDetail, merged, outset, corners.isOverlapping, corners.isCurvature)
+  }) { corners, outset ->
+    GlassShaders.buildFused(interactionOptics, sharpDetail, merged, corners.isLegacyContinuous, outset, corners.isOverlapping, corners.isCurvature)
   }
 
 /** A blur pass's variants, each compiled on first use; only pixel-aligned surfaces clamp taps to their material. */
@@ -345,24 +366,30 @@ private val GLASS_FUSED_EFFECT = fusedProgram()
 private val GLASS_INTERACTION_OPTICS_FUSED_EFFECT = fusedProgram(interactionOptics = true)
 private val GLASS_NO_DETAIL_FUSED_EFFECT = fusedProgram(sharpDetail = false)
 private val GLASS_INTERACTION_OPTICS_NO_DETAIL_FUSED_EFFECT = fusedProgram(interactionOptics = true, sharpDetail = false)
-private val GLASS_REFRACTION_DETAIL_EFFECT = GlassProgram({ overlapping, outset -> GlassShaders.buildRefractionDetailWithCircularOptics(coverageOutset = outset, overlapping = overlapping) }) { corners, outset ->
-  GlassShaders.buildRefractionDetail(continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping)
+private val GLASS_REFRACTION_DETAIL_EFFECT = GlassProgram({ corners, outset ->
+  GlassShaders.buildRefractionDetailWithCircularOptics(coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature)
+}) { corners, outset ->
+  GlassShaders.buildRefractionDetail(continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature)
 }
-private val GLASS_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(coverageOnly = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping) }
-internal val GLASS_INTERACTION_REFRACTION_DETAIL_EFFECT = GlassProgram({ overlapping, outset -> GlassShaders.buildRefractionDetailWithCircularOptics(interactive = true, coverageOutset = outset, overlapping = overlapping) }) { corners, outset ->
-  GlassShaders.buildRefractionDetail(interactive = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping)
+private val GLASS_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(coverageOnly = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+internal val GLASS_INTERACTION_REFRACTION_DETAIL_EFFECT = GlassProgram({ corners, outset ->
+  GlassShaders.buildRefractionDetailWithCircularOptics(interactive = true, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature)
+}) { corners, outset ->
+  GlassShaders.buildRefractionDetail(interactive = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature)
 }
-internal val GLASS_INTERACTION_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(interactive = true, coverageOnly = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping) }
-internal val GLASS_INTERACTION_LIGHTING_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildInteractionLighting(continuous = corners.isContinuous, overlapping = corners.isOverlapping) }
-private val GLASS_RIM_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildRim(continuous = corners.isContinuous, overlapping = corners.isOverlapping) }
+internal val GLASS_INTERACTION_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(interactive = true, coverageOnly = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+internal val GLASS_INTERACTION_LIGHTING_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildInteractionLighting(continuous = corners.isLegacyContinuous, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+private val GLASS_RIM_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildRim(continuous = corners.isLegacyContinuous, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
 private val GLASS_MERGED_FUSED_EFFECT = fusedProgram(merged = true)
 private val GLASS_MERGED_NO_DETAIL_FUSED_EFFECT = fusedProgram(sharpDetail = false, merged = true)
-private val GLASS_MERGED_REFRACTION_DETAIL_EFFECT = GlassProgram({ overlapping, outset -> GlassShaders.buildRefractionDetailWithCircularOptics(merged = true, coverageOutset = outset, overlapping = overlapping) }) { corners, outset ->
-  GlassShaders.buildRefractionDetail(merged = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping)
+private val GLASS_MERGED_REFRACTION_DETAIL_EFFECT = GlassProgram({ corners, outset ->
+  GlassShaders.buildRefractionDetailWithCircularOptics(merged = true, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature)
+}) { corners, outset ->
+  GlassShaders.buildRefractionDetail(merged = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature)
 }
-private val GLASS_MERGED_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(coverageOnly = true, merged = true, continuous = corners.isContinuous, coverageOutset = outset, overlapping = corners.isOverlapping) }
-private val GLASS_MERGED_RIM_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildRim(merged = true, continuous = corners.isContinuous, overlapping = corners.isOverlapping) }
-internal val GLASS_MERGED_INTERACTION_LIGHTING_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildInteractionLighting(merged = true, continuous = corners.isContinuous, overlapping = corners.isOverlapping) }
+private val GLASS_MERGED_REFRACTION_DETAIL_COVERAGE_EFFECT = GlassProgram { corners, outset -> GlassShaders.buildRefractionDetail(coverageOnly = true, merged = true, continuous = corners.isLegacyContinuous, coverageOutset = outset, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+private val GLASS_MERGED_RIM_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildRim(merged = true, continuous = corners.isLegacyContinuous, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
+internal val GLASS_MERGED_INTERACTION_LIGHTING_EFFECT = GlassProgram { corners, _ -> GlassShaders.buildInteractionLighting(merged = true, continuous = corners.isLegacyContinuous, overlapping = corners.isOverlapping, curvature = corners.isCurvature) }
 
 private val ResolvedRefractionProfile.uniformValue: Float
   get() = when (this) {
@@ -393,7 +420,9 @@ internal fun RuntimeShaderUniformProvider.setOpticalUniforms(
     key.sampleStepPx,
     key.edgeSoftnessPx,
     key.cornerRadii,
-    continuousCorners(key.cornerRadii, key.mergedField),
+    glassCornerShader(key.cornerRadii, key.coordinates.materialSize, key.mergedField),
+    key.mergedField != null,
+    scratch,
   )
   setCaptureBoundsUniform(key.coordinates.captureBounds)
   setFloatUniform("refractionStrength", key.refractionStrength)
@@ -451,7 +480,9 @@ internal fun RuntimeShaderUniformProvider.setRefractionDetailUniforms(
     key.sampleStepPx,
     key.edgeSoftnessPx,
     key.cornerRadii,
-    continuousCorners(key.cornerRadii, key.mergedField),
+    glassCornerShader(key.cornerRadii, key.materialSize, key.mergedField),
+    key.mergedField != null,
+    scratch,
   )
   setCaptureBoundsUniform(key.captureBounds)
   setFloatUniform("refractionStrength", key.refractionStrength)
@@ -491,7 +522,9 @@ internal fun RuntimeShaderUniformProvider.setRimUniforms(
     key.sampleStepPx,
     key.edgeSoftnessPx,
     key.cornerRadii,
-    continuousCorners(key.cornerRadii, key.mergedField),
+    glassCornerShader(key.cornerRadii, key.coordinates.materialSize, key.mergedField),
+    key.mergedField != null,
+    scratch,
   )
   setFloatUniform("specularIntensity", key.specularIntensity)
   setColorUniform("edgeShadow", key.edgeShadow)
@@ -548,7 +581,13 @@ internal fun RuntimeShaderUniformProvider.setInteractionLightingUniforms(
   setFloatUniform("materialOrigin", key.coordinates.materialOrigin.x, key.coordinates.materialOrigin.y)
   setFloatUniform("materialSize", key.coordinates.materialSize.width, key.coordinates.materialSize.height)
   setFloatUniform("edgeSoftness", key.edgeSoftnessPx)
-  setCornerUniforms(key.cornerRadii, continuousCorners(key.cornerRadii, key.mergedField))
+  setCornerUniforms(
+    key.cornerRadii,
+    key.coordinates.materialSize,
+    glassCornerShader(key.cornerRadii, key.coordinates.materialSize, key.mergedField),
+    key.mergedField != null,
+    scratch,
+  )
   val field = key.mergedField
   if (field != null) {
     setMergedFieldUniforms(field, includeLighting = true, scratch = scratch)
@@ -578,7 +617,9 @@ private fun RuntimeShaderUniformProvider.setCommonUniforms(
   sampleStepPx: Float,
   edgeSoftnessPx: Float,
   cornerRadii: CornerRadii,
-  continuous: Boolean,
+  cornerShader: GlassCornerShader,
+  merged: Boolean,
+  scratch: MergedFieldUniformScratch,
 ) {
   setCommonUniforms(
     coordinates.sampleSize,
@@ -587,7 +628,9 @@ private fun RuntimeShaderUniformProvider.setCommonUniforms(
     sampleStepPx,
     edgeSoftnessPx,
     cornerRadii,
-    continuous,
+    cornerShader,
+    merged,
+    scratch,
   )
 }
 
@@ -598,14 +641,16 @@ private fun RuntimeShaderUniformProvider.setCommonUniforms(
   sampleStepPx: Float,
   edgeSoftnessPx: Float,
   cornerRadii: CornerRadii,
-  continuous: Boolean,
+  cornerShader: GlassCornerShader,
+  merged: Boolean,
+  scratch: MergedFieldUniformScratch,
 ) {
   setFloatUniform("sampleSize", sampleSize.width, sampleSize.height)
   setFloatUniform("materialOrigin", materialOrigin.x, materialOrigin.y)
   setFloatUniform("materialSize", materialSize.width, materialSize.height)
   setFloatUniform("sampleStep", sampleStepPx)
   setFloatUniform("edgeSoftness", edgeSoftnessPx)
-  setCornerUniforms(cornerRadii, continuous)
+  setCornerUniforms(cornerRadii, materialSize, cornerShader, merged, scratch)
 }
 
 /**
@@ -617,21 +662,35 @@ private fun RuntimeShaderUniformProvider.setCaptureBoundsUniform(bounds: Rect?) 
 }
 
 /**
- * Uploads `cornerRadii`: radii for the circular variant, exactly as before continuous corners,
- * and corner extents for the continuous one. Only the continuous variant declares
- * `cornerExponents`, and Android rejects undeclared uniforms.
+ * Uploads `cornerRadii`: radii for the circular and curvature variants, and corner extents for the
+ * legacy continuous ones, whose `cornerExponents` follow. A single curvature surface also uploads
+ * its normalized corner `cornerCurves`; Android rejects undeclared uniforms, so a merged field's
+ * curves travel with its member arrays instead.
  */
-private fun RuntimeShaderUniformProvider.setCornerUniforms(radii: CornerRadii, continuous: Boolean) {
-  val uploaded = if (continuous) radii.extents() else radii
+private fun RuntimeShaderUniformProvider.setCornerUniforms(
+  radii: CornerRadii,
+  materialSize: Size,
+  cornerShader: GlassCornerShader,
+  merged: Boolean,
+  scratch: MergedFieldUniformScratch,
+) {
+  val uploaded = if (cornerShader.isLegacyContinuous) radii.extents() else radii
   setFloatUniform("cornerRadii", uploaded.topLeft, uploaded.topRight, uploaded.bottomRight, uploaded.bottomLeft)
-  if (!continuous) return
-  setFloatUniform(
-    "cornerExponents",
-    continuousCornerExponent(radii.topLeftSmoothing),
-    continuousCornerExponent(radii.topRightSmoothing),
-    continuousCornerExponent(radii.bottomRightSmoothing),
-    continuousCornerExponent(radii.bottomLeftSmoothing),
-  )
+  when {
+    cornerShader.isLegacyContinuous -> setFloatUniform(
+      "cornerExponents",
+      continuousCornerExponent(radii.topLeftSmoothing),
+      continuousCornerExponent(radii.topRightSmoothing),
+      continuousCornerExponent(radii.bottomRightSmoothing),
+      continuousCornerExponent(radii.bottomLeftSmoothing),
+    )
+
+    cornerShader.isCurvature && !merged -> {
+      val curves = scratch.floats(MergedFieldUniformScratch.CORNER_CURVES, 4 * 16)
+      CurvatureCornerBuilder.packCorners(materialSize, radii, curves)
+      setFloatUniform("cornerCurves", curves)
+    }
+  }
 }
 
 internal inline fun <T : Any> requireRetainedStage(

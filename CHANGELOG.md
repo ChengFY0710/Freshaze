@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Glass renders kyant shapes' exact continuous-curvature corners. `ContinuousCurvatureShape` takes
+  per-corner `CornerSize`s, with `Dp`, pixel and percent conveniences where `50` percent makes a
+  capsule, and a `CurvatureCornerStyle`. Author it with `GlassStyleScope.shape`. Masking,
+  refraction, lighting, the rim, merged containers, circular-optics programs and fallback paths
+  share the shape's cubic Bezier corners, so the Glass silhouette coincides with the kyant shape's
+  outline. Circular styles and full-radius squares keep the circular shaders, and legacy shapes
+  keep their existing geometry and shaders.
+
 ## 2.3.0 <small>2026-12-16</small> { id="2.3.0" }
 
 ### Changed

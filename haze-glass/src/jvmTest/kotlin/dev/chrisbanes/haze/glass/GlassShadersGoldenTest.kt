@@ -15,7 +15,8 @@ import kotlin.test.Test
  * merged sources, whose field skips far members (#1766) and takes its exact gradient once per
  * fragment. The fused and optical sources were re-recorded when their Fresnel term clamped its dot
  * product (#1916). The merged sources were re-recorded when press transform denominators gained
- * a normal float floor (#2021).
+ * a normal float floor (#2021). The curvature group records the exact continuous-curvature corner
+ * sources, added with [ContinuousCurvatureShape].
  * Pixel and profile regressions cover their rendering behavior.
  *
  * To re-record after an intended source change, run
@@ -72,6 +73,35 @@ class GlassShadersGoldenTest {
     // The circular-optics source, built from the circular one, was re-recorded when circular fields
     // took their exact gradient, and again when refraction and lighting shared it.
     assertDigests("continuous", sources)
+  }
+
+  @Test
+  fun curvatureSources_matchRecordedDigests() {
+    val sources = mapOf(
+      "fused" to GlassShaders.buildFused(curvature = true),
+      "fused-no-detail" to GlassShaders.buildFused(sharpDetail = false, curvature = true),
+      "fused-circular-optics" to GlassShaders.buildFusedWithCircularOptics(curvature = true),
+      "fused-merged" to GlassShaders.buildFused(merged = true, curvature = true),
+      "fused-merged-circular-optics" to GlassShaders.buildFusedWithCircularOptics(merged = true, curvature = true),
+      "fused-overlapping" to GlassShaders.buildFused(overlapping = true, curvature = true),
+      "fused-overlapping-circular-optics" to GlassShaders.buildFusedWithCircularOptics(overlapping = true, curvature = true),
+      "fused-merged-overlapping" to GlassShaders.buildFused(merged = true, overlapping = true, curvature = true),
+      "optical" to GlassShaders.buildOptical(curvature = true),
+      "optical-merged" to GlassShaders.buildOptical(merged = true, curvature = true),
+      "optical-overlapping" to GlassShaders.buildOptical(overlapping = true, curvature = true),
+      "detail" to GlassShaders.buildRefractionDetail(curvature = true),
+      "detail-circular-optics" to GlassShaders.buildRefractionDetailWithCircularOptics(curvature = true),
+      "detail-merged" to GlassShaders.buildRefractionDetail(merged = true, curvature = true),
+      "detail-merged-circular-optics" to GlassShaders.buildRefractionDetailWithCircularOptics(merged = true, curvature = true),
+      "detail-merged-overlapping" to GlassShaders.buildRefractionDetail(merged = true, overlapping = true, curvature = true),
+      "rim" to GlassShaders.buildRim(curvature = true),
+      "rim-merged" to GlassShaders.buildRim(merged = true, curvature = true),
+      "lighting" to GlassShaders.buildInteractionLighting(curvature = true),
+      "lighting-merged" to GlassShaders.buildInteractionLighting(merged = true, curvature = true),
+      "merged-background" to GlassShaders.buildMergedBackground(curvature = true),
+    )
+    // Recorded when kyant shapes' exact continuous-curvature corners were added.
+    assertDigests("curvature", sources)
   }
 
   private fun String.sha256(): String = MessageDigest.getInstance("SHA-256")

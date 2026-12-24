@@ -66,12 +66,12 @@ internal data class GlassMergedMember(
   val hasLighting: Boolean get() = lightIntensity > 0f && lightRadius > 0f
 }
 
-/** Whether any member is smoothed, which selects the continuous shader variant. */
+/** Whether any member is non-circular, which selects a continuous shader variant. */
 internal val GlassMergedField.isContinuous: Boolean
   get() = members.any { it.cornerRadii.isContinuous }
 
 /**
- * Whether shaders for these corners use the continuous variant. A merged field decides alone, since
+ * Whether shaders for these corners use a continuous variant. A merged field decides alone, since
  * merged shaders draw its members, so a field whose smoothing [withExactCorners] removed keeps the
  * exact circular variant.
  */
@@ -82,21 +82,46 @@ internal enum class GlassCornerShader {
   Circular,
   Continuous,
   Overlapping,
+  Curvature,
+  CurvatureOverlapping,
   ;
 
+  /** Whether any corner is non-circular: legacy smoothed corners or curvature corners. */
   val isContinuous: Boolean get() = this != Circular
-  val isOverlapping: Boolean get() = this == Overlapping
+
+  /** Whether legacy superellipse corners are in use. */
+  val isLegacyContinuous: Boolean get() = this == Continuous || this == Overlapping
+
+  /** Whether kyant shapes' exact continuous-curvature corners are in use. */
+  val isCurvature: Boolean get() = this == Curvature || this == CurvatureOverlapping
+
+  /** Whether a diagonal pair of corner boxes can overlap, so both corners are evaluated. */
+  val isOverlapping: Boolean get() = this == Overlapping || this == CurvatureOverlapping
 }
 
 internal fun glassCornerShader(radii: CornerRadii, size: Size, field: GlassMergedField?): GlassCornerShader =
   field?.cornerShader ?: when {
+    radii.isCurvature ->
+      if (radii.isZero()) {
+        GlassCornerShader.Circular
+      } else if (radii.diagonalBoxesOverlap(size)) {
+        GlassCornerShader.CurvatureOverlapping
+      } else {
+        GlassCornerShader.Curvature
+      }
     radii.isCircular -> GlassCornerShader.Circular
-    radii.extents().diagonalBoxesOverlap(size) -> GlassCornerShader.Overlapping
+    radii.diagonalBoxesOverlap(size) -> GlassCornerShader.Overlapping
     else -> GlassCornerShader.Continuous
   }
 
 internal val GlassMergedField.cornerShader: GlassCornerShader
   get() = when {
+    members.any { it.cornerRadii.isCurvature } ->
+      if (members.any { it.diagonalBoxesOverlap() }) {
+        GlassCornerShader.CurvatureOverlapping
+      } else {
+        GlassCornerShader.Curvature
+      }
     !isContinuous -> GlassCornerShader.Circular
     members.any { it.diagonalBoxesOverlap() } -> GlassCornerShader.Overlapping
     else -> GlassCornerShader.Continuous
@@ -107,35 +132,46 @@ internal val GlassMergedMember.layoutScale: Float
   get() = minOf(rect.width / layoutRect.width, rect.height / layoutRect.height)
 
 private fun GlassMergedMember.diagonalBoxesOverlap(): Boolean {
+  if (cornerRadii.isCurvature) {
+    // Curvature boxes are anisotropic; standalone refraction undoes the press scale and evaluates
+    // the member in its layout frame.
+    return cornerRadii.diagonalBoxesOverlap(rect.size) ||
+      (cornerRadii * (1f / layoutScale)).diagonalBoxesOverlap(layoutRect.size)
+  }
   val extents = cornerRadii.extents()
   // Standalone refraction undoes the press scale and evaluates the member in its layout frame.
   return extents.diagonalBoxesOverlap(rect.size) || (extents * (1f / layoutScale)).diagonalBoxesOverlap(layoutRect.size)
 }
 
-/** Whether a diagonal pair of these corner extents can overlap in [size]. */
-private fun CornerRadii.diagonalBoxesOverlap(size: Size): Boolean {
-  val span = size.maxDimension
-  return topLeft + bottomRight > span || topRight + bottomLeft > span
-}
-
 private const val EXTENT_ROUNDING_SLACK_PX = 0.01f
 
 /**
- * Removes every member's smoothing when the field has a smoothed member and any member whose
- * adjacent corner boxes can overlap, in either frame the shader evaluates. The continuous shaders
- * evaluate at most two diagonal corners per point, which is exact unless adjacent corner boxes
- * overlap; the circular shaders are exact everywhere.
+ * Removes every legacy member's smoothing when the field has a legacy smoothed member whose
+ * adjacent corner boxes can overlap, in either frame the shader evaluates. The legacy continuous
+ * shaders evaluate at most two diagonal corners per point, which is exact unless adjacent corner
+ * boxes overlap. Curvature members are never touched: kyant's clamping keeps their adjacent boxes
+ * disjoint, and their curvature is never degraded to circular.
  */
 internal fun List<GlassMergedMember>.withExactCorners(): List<GlassMergedMember> {
-  if (none { it.cornerRadii.isContinuous }) return this
-  val disjoint = all { member ->
+  if (none { it.cornerRadii.isLegacyContinuous }) return this
+  val disjoint = filter { it.cornerRadii.isLegacyContinuous }.all { member ->
     // The shader evaluates corner extents, which equal the radii for circular corners. Fitted
     // extents can fill an edge exactly, so allow float rounding.
     val extents = member.cornerRadii.extents()
     extents.isRadiusDisjoint(member.rect.size, EXTENT_ROUNDING_SLACK_PX) &&
       (extents * (1f / member.layoutScale)).isRadiusDisjoint(member.layoutRect.size, EXTENT_ROUNDING_SLACK_PX)
   }
-  return if (disjoint) this else map { it.copy(cornerRadii = it.cornerRadii.withoutSmoothing()) }
+  return if (disjoint) {
+    this
+  } else {
+    map { member ->
+      if (member.cornerRadii.isLegacyContinuous) {
+        member.copy(cornerRadii = member.cornerRadii.withoutSmoothing())
+      } else {
+        member
+      }
+    }
+  }
 }
 
 /**
@@ -354,9 +390,20 @@ internal class MergedFieldUniformScratch {
     const val CORNER_EXPONENTS = 12
     const val CIRCULAR_RADII = 13
     const val STATIC_LIGHT_POSITIONS = 14
-    private const val SLOT_COUNT = 15
+    const val CORNER_CURVES = 15
+    const val MEMBER_CORNER_CURVES = 16
+    const val MEMBER_CORNER_KINDS = 17
+    private const val SLOT_COUNT = 18
   }
 }
+
+/**
+ * Per-corner kinds read by the merged curvature shaders: `0` legacy circular arc, `1` legacy
+ * superellipse continuous corner, `2` kyant exact continuous-curvature corner.
+ */
+internal const val CURVATURE_CORNER_KIND = 2f
+
+private fun legacyCornerKind(smoothing: Float): Float = if (smoothing > 0f) 1f else 0f
 
 /**
  * Only the merged shader variants declare these uniforms, so set them only for a merged field.
@@ -374,6 +421,7 @@ internal fun RuntimeShaderUniformProvider.setMergedFieldUniforms(
   val rects = scratch.floats(MergedFieldUniformScratch.RECTS, MAX_GLASS_MERGED_MEMBERS * 4)
   val layoutRects = scratch.floats(MergedFieldUniformScratch.LAYOUT_RECTS, MAX_GLASS_MERGED_MEMBERS * 4)
   val radii = scratch.floats(MergedFieldUniformScratch.RADII, MAX_GLASS_MERGED_MEMBERS * 4)
+  val curvature = field.cornerShader.isCurvature
   field.members.forEachIndexed { index, member ->
     val offset = index * 4
     rects[offset] = member.rect.left
@@ -384,8 +432,9 @@ internal fun RuntimeShaderUniformProvider.setMergedFieldUniforms(
     layoutRects[offset + 1] = member.layoutRect.top
     layoutRects[offset + 2] = member.layoutRect.width
     layoutRects[offset + 3] = member.layoutRect.height
-    // A circular field has no smoothing, so its extents are its radii.
-    val corners = member.cornerRadii.extents()
+    // Legacy continuous corners upload their extents (circular ones equal their radii);
+    // curvature corners upload their clamped radii.
+    val corners = if (member.cornerRadii.isCurvature) member.cornerRadii else member.cornerRadii.extents()
     radii[offset] = corners.topLeft
     radii[offset + 1] = corners.topRight
     radii[offset + 2] = corners.bottomRight
@@ -394,10 +443,12 @@ internal fun RuntimeShaderUniformProvider.setMergedFieldUniforms(
   setFloatUniform("memberRects", rects)
   setFloatUniform("memberLayoutRects", layoutRects)
   setFloatUniform("memberRadii", radii)
-  // Only the continuous variant declares the exponents, and Android rejects undeclared uniforms.
+  // Only the continuous variants declare the exponents, and Android rejects undeclared uniforms.
   if (field.isContinuous) {
     // Unused slots keep circular exponents.
     val exponents = scratch.floats(MergedFieldUniformScratch.CORNER_EXPONENTS, MAX_GLASS_MERGED_MEMBERS * 4, initial = 2f)
+    val kinds = if (curvature) scratch.floats(MergedFieldUniformScratch.MEMBER_CORNER_KINDS, MAX_GLASS_MERGED_MEMBERS * 4) else null
+    val curves = if (curvature) scratch.floats(MergedFieldUniformScratch.MEMBER_CORNER_CURVES, MAX_GLASS_MERGED_MEMBERS * 4 * 16) else null
     field.members.forEachIndexed { index, member ->
       val offset = index * 4
       val corners = member.cornerRadii
@@ -405,8 +456,26 @@ internal fun RuntimeShaderUniformProvider.setMergedFieldUniforms(
       exponents[offset + 1] = continuousCornerExponent(corners.topRightSmoothing)
       exponents[offset + 2] = continuousCornerExponent(corners.bottomRightSmoothing)
       exponents[offset + 3] = continuousCornerExponent(corners.bottomLeftSmoothing)
+      if (kinds != null && curves != null) {
+        if (corners.isCurvature) {
+          kinds[offset] = CURVATURE_CORNER_KIND
+          kinds[offset + 1] = CURVATURE_CORNER_KIND
+          kinds[offset + 2] = CURVATURE_CORNER_KIND
+          kinds[offset + 3] = CURVATURE_CORNER_KIND
+          CurvatureCornerBuilder.packCorners(member.rect.size, corners, curves, index * 4 * 16)
+        } else {
+          kinds[offset] = legacyCornerKind(corners.topLeftSmoothing)
+          kinds[offset + 1] = legacyCornerKind(corners.topRightSmoothing)
+          kinds[offset + 2] = legacyCornerKind(corners.bottomRightSmoothing)
+          kinds[offset + 3] = legacyCornerKind(corners.bottomLeftSmoothing)
+        }
+      }
     }
     setFloatUniform("memberCornerExponents", exponents)
+    if (kinds != null && curves != null) {
+      setFloatUniform("memberCornerKinds", kinds)
+      setFloatUniform("memberCornerCurves", curves)
+    }
   }
   setFloatUniform(
     "memberSmoothing",
