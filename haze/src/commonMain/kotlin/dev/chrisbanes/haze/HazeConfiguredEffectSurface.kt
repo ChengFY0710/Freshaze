@@ -70,11 +70,23 @@ internal interface HazeConfiguredSurfaceDraw {
   fun onAnchorDetach()
 }
 
-internal class HazeSurfaceInputEntry(val area: HazeArea, val layer: GraphicsLayer, val transform: Matrix)
+/**
+ * One resolved member input: a published source [snapshot], or the member's own recorded content
+ * [layer] for [HazeInput.Content], where [snapshot] is null.
+ */
+internal class HazeSurfaceInputEntry(
+  val area: HazeArea,
+  val snapshot: HazeSourceSnapshot?,
+  val layer: GraphicsLayer,
+  val transform: Matrix,
+) {
+  /** Changes whenever the recorded input changes: a new snapshot generation, or the content layer. */
+  val inputIdentity: Any get() = snapshot ?: layer
+}
 
 private class SurfaceInputVersion(
   private val area: HazeArea,
-  private val layer: GraphicsLayer,
+  private val inputIdentity: Any,
   private val version: Long,
   transform: Matrix,
   private val size: Size,
@@ -83,7 +95,7 @@ private class SurfaceInputVersion(
 
   fun matches(entry: HazeSurfaceInputEntry): Boolean =
     area === entry.area &&
-      layer === entry.layer &&
+      inputIdentity === entry.inputIdentity &&
       version == entry.area.contentVersion &&
       transform.contentEquals(entry.transform.values) &&
       size == entry.area.size
@@ -91,20 +103,21 @@ private class SurfaceInputVersion(
   override fun equals(other: Any?): Boolean =
     other is SurfaceInputVersion &&
       area === other.area &&
-      layer === other.layer &&
+      inputIdentity === other.inputIdentity &&
       version == other.version &&
       transform.contentEquals(other.transform) &&
       size == other.size
 
   override fun hashCode(): Int {
     var result = area.hashCode()
-    result = 31 * result + layer.hashCode()
+    result = 31 * result + inputIdentity.hashCode()
     result = 31 * result + version.hashCode()
     result = 31 * result + transform.contentHashCode()
     return 31 * result + size.hashCode()
   }
 
-  override fun toString(): String = "SurfaceInputVersion(area=$area, layer=$layer, version=$version, size=$size)"
+  override fun toString(): String =
+    "SurfaceInputVersion(area=$area, input=$inputIdentity, version=$version, size=$size)"
 }
 
 @Poko
@@ -312,7 +325,9 @@ private class ConfiguredSurface<Style>(
       entries.isEmpty() -> null
       previous != null && previous.matches(entries, members) -> previous
       else -> SurfaceInputSnapshot(
-        entries = entries.map { SurfaceInputVersion(it.area, it.layer, it.area.contentVersion, it.transform, it.area.size) },
+        entries = entries.map {
+          SurfaceInputVersion(it.area, it.inputIdentity, it.area.contentVersion, it.transform, it.area.size)
+        },
         captureGenerations = members.map { it.node.inputCaptureGeneration },
       )
     }
@@ -337,7 +352,9 @@ private class ConfiguredSurface<Style>(
     }
     override fun DrawScope.drawInput() {
       translate(this@ConfiguredSurface.layerOffset.x - bounds.left, this@ConfiguredSurface.layerOffset.y - bounds.top) {
-        entries.forEach { entry -> withTransform({ transform(entry.transform) }) { drawLayer(entry.layer) } }
+        entries.forEach { entry ->
+          withTransform({ transform(entry.transform) }) { drawLayer(entry.layer) }
+        }
       }
     }
   }

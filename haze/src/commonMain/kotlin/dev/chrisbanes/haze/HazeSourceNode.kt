@@ -155,7 +155,7 @@ internal class HazeSourceNode(
       if (hasCaptureDemand) {
         invalidateDraw()
       } else {
-        area.releaseLayer()
+        area.releaseCapture()
       }
     }
   }
@@ -279,9 +279,9 @@ internal class HazeSourceNode(
         updateScreenPosition = area.coordinates.screenPosition.isUnspecified,
       )
       // A lazy child can change its own layer during placement without re-recording this source.
-      // Legacy software effects need a fresh source layer and content version for the next blur.
-      if (shouldRefreshHazeSourceLayerOnPlacement() && area.contentLayer != null) {
-        area.releaseLayer()
+      // Legacy software effects need a fresh source snapshot and content version for the next blur.
+      if (shouldRefreshHazeSourceLayerOnPlacement() && area.publishedSnapshot != null) {
+        area.releaseCapture()
         invalidateDraw()
       }
     }
@@ -333,7 +333,7 @@ internal class HazeSourceNode(
       }
 
       if (!hasCaptureDemand || !area.hasCaptureDemand) {
-        area.releaseLayer()
+        area.releaseCapture()
         drawContentSafely()
         return
       }
@@ -344,58 +344,75 @@ internal class HazeSourceNode(
       if (size.minDimension.roundToInt() >= 1) {
         val graphicsContext = currentValueOf(LocalGraphicsContext)
 
-        val contentLayer = area.contentLayer
-          ?.takeUnless { it.isReleased }
-          ?: graphicsContext.createGraphicsLayer().also {
-            area.contentLayer = it
-            HazeLogger.d(TAG) { "Updated contentLayer in HazeArea: $area" }
-          }
+        // Every recording publishes a new generation in a new layer. A published layer is never
+        // recorded again, so no consumer can reference a layer that is being recorded.
+        val layer = graphicsContext.createGraphicsLayer()
+        HazeLogger.d(TAG) { "Created snapshot layer in HazeArea: $area" }
 
         // Reads the consumer count, so crossing the sharing threshold redraws this source. Every
         // draw sets the strategy and outsets, so deactivating restores normal compositing.
         val sharing = inputSharing.isActive(area.captureConsumerCount)
         // Offscreen, so the content renders once for the window and every effect.
-        contentLayer.compositingStrategy = if (sharing) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        layer.compositingStrategy = if (sharing) CompositingStrategy.Offscreen else CompositingStrategy.Auto
         val outsets = if (sharing) inputSharingOutsets else LayerOutsets.Zero
         // Rounded outward, so the declared outsets are never cut short.
         val left = ceil(outsets.left.toPx()).toInt()
         val top = ceil(outsets.top.toPx()).toInt()
         val right = ceil(outsets.right.toPx()).toInt()
         val bottom = ceil(outsets.bottom.toPx()).toInt()
-        contentLayer.setOutsets(left, top, right, bottom)
+        layer.setOutsets(left, top, right, bottom)
         val outsetBounds = if (left == 0 && top == 0 && right == 0 && bottom == 0) {
           null
         } else {
           Rect(-left.toFloat(), -top.toFloat(), size.width + right, size.height + bottom)
         }
-        area.inputBounds = outsetBounds
+        val snapshot = HazeSourceSnapshot(
+          generation = area.nextSnapshotGeneration(),
+          layer = layer,
+          size = size,
+          inputBounds = outsetBounds,
+          contentVersion = area.contentVersion + 1,
+          windowId = area.windowId,
+          owner = graphicsContext,
+        )
 
-        // First we draw the composable content into a graphics layer
-        trace("HazeSource.record") {
-          contentLayer.record {
-            if (outsetBounds != null) {
-              // Offscreen clips to the layer bounds, but Skia doesn't clip to its outsets. Clip
-              // explicitly, so every platform agrees.
-              clipRect(outsetBounds.left, outsetBounds.top, outsetBounds.right, outsetBounds.bottom) {
+        // First we draw the composable content into the new snapshot's layer. The snapshot is not
+        // published yet, so consumers inside this content observe the previous generation, or null.
+        area.recordingSnapshotForTest = snapshot
+        try {
+          trace("HazeSource.record") {
+            layer.record {
+              if (outsetBounds != null) {
+                // Offscreen clips to the layer bounds, but Skia doesn't clip to its outsets. Clip
+                // explicitly, so every platform agrees.
+                clipRect(outsetBounds.left, outsetBounds.top, outsetBounds.right, outsetBounds.bottom) {
+                  this@draw.drawContentSafely()
+                }
+              } else {
                 this@draw.drawContentSafely()
               }
-            } else {
-              this@draw.drawContentSafely()
+              HazeLogger.d(TAG) { "Drawn content into snapshot generation ${snapshot.generation}" }
             }
-            HazeLogger.d(TAG) { "Drawn content into layer: $contentLayer" }
           }
+        } catch (failure: Throwable) {
+          snapshot.retire()
+          snapshot.release()
+          throw failure
+        } finally {
+          area.recordingSnapshotForTest = null
         }
 
-        area.contentVersion++
+        area.contentVersion = snapshot.contentVersion
+        area.publish(snapshot)
 
-        // Now we draw `content` into the window canvas
-        drawLayer(contentLayer)
-        HazeLogger.d(TAG) { "Drawn layer to canvas: $contentLayer" }
+        // Now we draw the same published snapshot into the window canvas
+        drawLayer(snapshot.layer)
+        HazeLogger.d(TAG) { "Drawn snapshot generation ${snapshot.generation} to canvas: $layer" }
       } else {
         HazeLogger.d(TAG) { "No capture demand, so drawing content direct to canvas" }
-        // A previously recorded layer must not remain available after capture demand disappears or
-        // this source becomes too small. Effects may retain their own output separately.
-        area.releaseLayer()
+        // A previously recorded snapshot must not remain available after capture demand disappears
+        // or this source becomes too small. Effects may retain their own output separately.
+        area.releaseCapture()
         // If we're not using graphics layers, just call drawContent and return early
         drawContentSafely()
       }
@@ -416,8 +433,8 @@ internal class HazeSourceNode(
   override fun onDetach() {
     HazeLogger.d(TAG) { "onDetach. Removing HazeArea: $area" }
     disablePreDrawListener()
+    area.releaseCapture()
     area.reset()
-    area.releaseLayer()
     state.removeArea(area)
   }
 
@@ -427,13 +444,8 @@ internal class HazeSourceNode(
     invalidatePlacement()
     HazeLogger.d(TAG) { "onReset. Resetting HazeArea: $area" }
     disablePreDrawListener()
-    area.releaseLayer()
+    area.releaseCapture()
     area.reset()
-  }
-
-  internal fun HazeArea.releaseLayer() {
-    // Skips the composition-local read on idle draws, which call this every frame.
-    if (contentLayer != null) releaseContentLayer(currentValueOf(LocalGraphicsContext))
   }
 
   private companion object {

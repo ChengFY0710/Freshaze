@@ -541,7 +541,7 @@ internal class HazeEffectDrawScopeImpl(
           owner.sourceTransformInEffect(area)
         }
         withTransform({ transform(sourceTransform) }) {
-          val layer = area.drawableContentLayer
+          val layer = owner.drawableInputLayer(area)
           if (layer != null) {
             drawLayer(layer)
           }

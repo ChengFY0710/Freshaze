@@ -120,3 +120,4 @@ trace_processor
 
 # AI scratch files
 .scratch/
+.trae/

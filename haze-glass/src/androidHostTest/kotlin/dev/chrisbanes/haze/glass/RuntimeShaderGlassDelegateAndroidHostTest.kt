@@ -418,7 +418,7 @@ class RuntimeShaderGlassDelegateAndroidHostTest : ContextTest() {
       setContent {
         val hazeState = rememberHazeState()
         Box(Modifier.size(300.dp)) {
-          Box(Modifier.fillMaxSize().background(sourceColor).hazeSource(hazeState))
+          Box(Modifier.fillMaxSize().hazeSource(hazeState).background(sourceColor))
           Box(
             Modifier.align(Alignment.Center).size(120.dp)
               .testGlassRuntime(effect, HazeInput.Sources(hazeState), style, performanceMode = HazePerformanceMode.Balanced),
@@ -441,6 +441,9 @@ class RuntimeShaderGlassDelegateAndroidHostTest : ContextTest() {
       val opticalRecords = delegate.opticalRecordCount
       sourceColor = Color.Blue
       waitForIdle()
+      // Source content changes publish the new snapshot during one draw, and the effect records
+      // that snapshot on the following draw.
+      drawFrame()
       drawFrame()
       assertThat(delegate.opticalRecordCount).isGreaterThan(opticalRecords)
     }

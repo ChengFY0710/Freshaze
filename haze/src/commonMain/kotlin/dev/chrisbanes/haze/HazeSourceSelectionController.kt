@@ -15,6 +15,14 @@ internal interface HazeSourceSelectionHost : HazeBackdropHost {
   val usesBackdropFallback: Boolean
   fun clearRetainedOutput()
   fun traverseSourceAncestors(block: (TraversableNode) -> Boolean)
+
+  /**
+   * Visits every source whose content records this effect's output, regardless of state or
+   * zIndex: the effect's own source ancestors and, for a relocated surface member, its owner's
+   * source ancestors.
+   */
+  fun traverseSourceContainmentAncestors(block: (TraversableNode) -> Boolean)
+
   fun onSourceSelectionRefreshed(inputsChanged: Boolean)
   fun onObservedSourceSelectionChanged()
   fun onBackdropFallbackSourcesChanged()
@@ -150,6 +158,15 @@ internal class HazeSourceSelectionController(private val host: HazeSourceSelecti
 
   fun selectAreas(state: HazeState, stateAreas: List<HazeArea>): List<HazeArea> {
     val selection = checkNotNull(resolvedSourcesInput()).selection
+    // A source whose content records this effect's output can never be sampled: the effect's
+    // capture layer would reference a layer that records the capture layer. This exclusion is
+    // structural for every selection policy, independent of state and zIndex.
+    val containedAreas = mutableSetOf<HazeArea>()
+    host.traverseSourceContainmentAncestors { node ->
+      val sourceNode = node as? HazeSourceNode
+      if (sourceNode != null) containedAreas += sourceNode.area
+      true
+    }
     // Behind: the nearest same-state ancestor sets the z threshold, and every same-state
     // ancestor is excluded because it records this effect.
     var nearestAncestorZIndex: Float? = null
@@ -167,6 +184,7 @@ internal class HazeSourceSelectionController(private val host: HazeSourceSelecti
 
     HazeLogger.d(TAG) { "Background Areas observing: $stateAreas" }
     val relatedSources = stateAreas.mapNotNull { area ->
+      if (area in containedAreas) return@mapNotNull null
       val metadata = HazeSourceMetadata(key = area.key, zIndex = area.zIndex)
       val relationshipMatches = when (selection.baseSelection()) {
         HazeSourceSelection.All -> true

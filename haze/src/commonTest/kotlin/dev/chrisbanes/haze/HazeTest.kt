@@ -3,14 +3,7 @@
 
 package dev.chrisbanes.haze
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.v2.runComposeUiTest
-import androidx.compose.ui.unit.dp
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.hasMessage
@@ -20,7 +13,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import kotlin.test.Test
 
-@OptIn(ExperimentalTestApi::class, InternalHazeApi::class)
+@OptIn(InternalHazeApi::class)
 class HazeTest {
 
   @OptIn(ExperimentalHazeApi::class)
@@ -65,27 +58,6 @@ class HazeTest {
     }
 
     assertThat(blockCalled).isFalse()
-  }
-
-  @Test
-  fun testDescendantModifiers() {
-    assertFailure {
-      runComposeUiTest {
-        setContent {
-          val hazeState = remember { HazeState() }
-          Box(Modifier.size(30.dp).hazeSource(hazeState)) {
-            Spacer(
-              Modifier
-                .size(30.dp)
-                .testHazeEffect(
-                  state = hazeState,
-                  selection = HazeSourceSelection.All,
-                ),
-            )
-          }
-        }
-      }
-    }
   }
 }
 

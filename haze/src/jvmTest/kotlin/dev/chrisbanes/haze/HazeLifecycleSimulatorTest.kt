@@ -258,7 +258,7 @@ class HazeLifecycleSimulatorTest {
       area?.let(observedAreas::add)
       val activeEffects = attachedEffects
       val contentLayers = if (expected.input == Input.Content) {
-        activeEffects.mapNotNull { it.areas.singleOrNull()?.contentLayer }.toSet()
+        activeEffects.mapNotNull { it.contentDrawLayerForTest }.toSet()
       } else {
         emptySet()
       }
@@ -277,12 +277,12 @@ class HazeLifecycleSimulatorTest {
         }
       }
       verifyLifecycleInvariant("source layer at zero demand") {
-        observedAreas.filter { it.captureConsumerCount == 0 }.forEach { assertThat(it.contentLayer).isNull() }
-        assertThat(area?.contentLayer != null).isEqualTo(expected.demand > 0)
+        observedAreas.filter { it.captureConsumerCount == 0 }.forEach { assertThat(it.publishedSnapshot).isNull() }
+        assertThat(area?.publishedSnapshot != null).isEqualTo(expected.demand > 0)
       }
       verifyLifecycleInvariant("live layers match the current owners") {
         val live = graphics.createdLayers.toSet() - graphics.releasedLayers.toSet()
-        assertThat(live).isEqualTo(setOfNotNull(area?.contentLayer))
+        assertThat(live).isEqualTo(setOfNotNull(area?.publishedSnapshot?.layer))
         assertThat(observedContentLayers.filterNot { it.isReleased }.toSet()).isEqualTo(contentLayers)
       }
       if (expected.mount == Mount.Active && expected.input == Input.Backdrop) {
@@ -301,7 +301,7 @@ class HazeLifecycleSimulatorTest {
 
     fun observation() = Observation(
       sourcePosition = haze.areas.singleOrNull()?.coordinates?.localPosition,
-      sourceLayerSize = haze.areas.singleOrNull()?.contentLayer?.size,
+      sourceLayerSize = haze.areas.singleOrNull()?.publishedSnapshot?.layer?.size,
       demand = consumerCount,
       effects = attachedEffects.map {
         EffectObservation(it.position, it.size, it.layerSize, it.layerOffset, it.hasDrawableInput())

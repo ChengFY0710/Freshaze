@@ -2657,7 +2657,7 @@ class HazeEffectSurfaceDrawTest {
 
   @OptIn(ExperimentalHazeApi::class)
   @Test
-  fun drawableContentLayer_subpixelLogicalBoundsAgreeForBuiltInAndConfigured() = runComposeUiTest {
+  fun drawableSnapshot_subpixelLogicalBoundsAgreeForBuiltInAndConfigured() = runComposeUiTest {
     val owner = SurfaceOwnerNode()
     val member = SurfaceFactory(owner)
     val state = HazeState()
@@ -2677,17 +2677,17 @@ class HazeEffectSurfaceDrawTest {
     val node = checkNotNull(builtIn)
     val memberNode = member.surface.node
     val area = state.areas.single()
-    val layer = checkNotNull(area.contentLayer)
+    val snapshot = checkNotNull(area.publishedSnapshot)
     assertThat(area.inputBounds, "recorded input bounds").isNotNull()
     fun configuredAreas() = memberNode.surfaceRelocation.inputEntries(owner.surfaceCoordinates)?.map { it.area }.orEmpty()
 
     runOnIdle {
       area.size = Size(0.4f, 60f)
-      assertThat(area.drawableContentLayer, "accessor with sub-pixel bounds").isNull()
+      assertThat(area.drawableSnapshot, "accessor with sub-pixel bounds").isNull()
       assertThat(node.hasDrawableSourceLayers(), "built-in preflight with sub-pixel bounds").isFalse()
       assertThat(configuredAreas(), "configured entries with sub-pixel bounds").isEmpty()
       area.size = Size(0.6f, 60f)
-      assertThat(area.drawableContentLayer, "accessor once bounds round to a pixel").isSameInstanceAs(layer)
+      assertThat(area.drawableSnapshot, "accessor once bounds round to a pixel").isSameInstanceAs(snapshot)
       assertThat(node.hasDrawableSourceLayers(), "built-in preflight once bounds round to a pixel").isTrue()
       assertThat(configuredAreas(), "configured entries once bounds round to a pixel").contains(area)
     }
