@@ -14,18 +14,16 @@ import dev.chrisbanes.haze.prewarmProgressiveBlurShader
  * Precompiles the runtime shaders used by the default single-surface Glass material, and the
  * progressive blur passes Haze Blur uses for gradient surfaces such as top bars.
  *
- * Constructing a Glass runtime shader (SkSL compilation) is expensive, especially for the exact
- * continuous-curvature corners, and otherwise happens on the main thread on the first draw that
- * uses each variant. Call this once on a background thread — for example while the app starts or
- * before the user selects a Glass material — so the first Glass frames do not pay for compiling
- * their shaders.
+ * Constructing a Glass runtime shader (SkSL compilation) is expensive and otherwise happens on the
+ * main thread on the first draw that uses each variant. Call this once on a background thread — for
+ * example while the app starts or before the user selects a Glass material — so the first Glass
+ * frames do not pay for compiling their shaders.
  *
- * This precompiles the fused optics program without refraction detail or interaction optics for
- * curvature and circular corners, with and without the edge coverage outset, its rim programs
- * (including the direct-draw rim), and the progressive blur passes. Merged containers, refraction
- * detail, interaction optics, legacy smoothed corners and the non-progressive blur passes are not
- * precompiled. Variants compile one at a time, starting with the curvature programs that exact
- * continuous shapes draw with.
+ * This precompiles the fused program for circular corners without refraction detail or interaction
+ * optics, with and without the edge coverage outset, its rim programs (including the direct-draw
+ * rim), and the progressive blur passes. Exact continuous-curvature corners, merged containers,
+ * refraction detail, interaction optics, legacy smoothed corners and the non-progressive blur passes
+ * are not precompiled. Variants compile one at a time.
  *
  * Every variant is compiled at most once per process; calling this again, or concurrently, reuses
  * the compiled shaders. This function blocks the calling thread while compilers run and does
@@ -41,14 +39,10 @@ public fun prewarmGlassShaders(
   if (!isRuntimeShaderRenderEffectSupported()) return
   val circularOptics = performanceMode.usesCircularCornerOptics()
   val tasks = buildList {
-    // Curvature variants come first: they are the heaviest and what exact continuous shapes use,
-    // so the most common first frames are ready earliest even when prewarming races a draw.
-    for (cornerShader in arrayOf(GlassCornerShader.Curvature, GlassCornerShader.Circular)) {
-      for (coverageOutset in booleanArrayOf(true, false)) {
-        add { prewarmGlassFusedProgram(cornerShader, coverageOutset, circularOptics) }
-      }
-      add { prewarmGlassRimProgram(cornerShader) }
+    for (coverageOutset in booleanArrayOf(true, false)) {
+      add { prewarmGlassFusedProgram(GlassCornerShader.Circular, coverageOutset, circularOptics) }
     }
+    add { prewarmGlassRimProgram(GlassCornerShader.Circular) }
     add { prewarmProgressiveBlurShader(vertical = true) }
     add { prewarmProgressiveBlurShader(vertical = false) }
   }
