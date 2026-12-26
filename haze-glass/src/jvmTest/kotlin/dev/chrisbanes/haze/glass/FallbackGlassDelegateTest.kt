@@ -639,6 +639,28 @@ class FallbackGlassDelegateTest : ContextTest() {
   }
 
   @Test
+  fun shaderSilhouetteFalse_skipsFallbackShapeClip() {
+    val clipped = GlassRuntimeEffect().apply {
+      style = style.then { shape(RoundedCornerShape(12.dp)) }
+    }
+    val unclipped = GlassRuntimeEffect().apply {
+      style = style.then {
+        shape(RoundedCornerShape(12.dp))
+        shaderSilhouette(false)
+      }
+    }
+    val clippedDelegate = FallbackGlassDelegate(clipped)
+    val unclippedDelegate = FallbackGlassDelegate(unclipped)
+    val context = FallbackRecordingContext(size = Size(120f, 120f))
+
+    clippedDelegate.prepare(context)
+    unclippedDelegate.prepare(context)
+
+    assertThat(clippedDelegate.preparedShapePathForTest).isNotNull()
+    assertThat(unclippedDelegate.preparedShapePathForTest).isNull()
+  }
+
+  @Test
   fun stablePrepare_reusesResourcesUntilTheirSemanticInputsChange() {
     val effect = GlassRuntimeEffect().apply {
       style = style.then {

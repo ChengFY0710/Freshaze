@@ -166,6 +166,7 @@ internal abstract class GlassRuntimeState {
   internal val surfaceProfile: SurfaceProfile get() = inheritedStyleValues.surfaceProfile
   internal val chromaticAberrationMode: ChromaticAberrationMode get() = inheritedStyleValues.chromaticAberrationMode
   internal val shape: GlassStyleShape get() = inheritedStyleValues.shape
+  internal val shaderSilhouette: Boolean get() = inheritedStyleValues.shaderSilhouette
   internal open val alpha: Float get() = inheritedStyleValues.alpha * transitionAlpha
 
   /** The authored alpha, without [transitionAlpha]. */
@@ -328,7 +329,7 @@ internal abstract class GlassRuntimeState {
     if (old.tint != new.tint) {
       markDirty(GlassDirtyFields.Tint)
     }
-    if (old.shape != new.shape) {
+    if (old.shape != new.shape || old.shaderSilhouette != new.shaderSilhouette) {
       markDirty(GlassDirtyFields.Shape)
     }
     if (old.alpha != new.alpha) {

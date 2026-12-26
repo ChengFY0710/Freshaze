@@ -28,6 +28,7 @@ internal object GlassShaders {
     uniform float refractionFoldStrength;
     uniform float ambientResponse;
     uniform float edgeSoftness;
+    uniform float shaderSilhouette;
     uniform float refractionHeight;
     uniform float edgeRefractionWidth;
     uniform float chromaticAberrationStrength;
@@ -96,11 +97,11 @@ internal object GlassShaders {
   } else {
     "float outputSd = ${shapeSd(merged, "localCoord", continuous)};"
   }}
-      float coverage = ${coverage("outputSd", coverageOutset)};
+      float coverage = mix(${coverage("outputSd", coverageOutset)}, 1.0, 1.0 - shaderSilhouette);
       if (coverage <= 0.0) return vec4(0.0);
 
       float outputDistToEdge = max(-outputSd, 0.0);
-      float shapeMask = edgeSoftness <= 0.0
+      float shapeMask = shaderSilhouette < 0.5 || edgeSoftness <= 0.0
         ? 1.0
         : smootherstep(clamp(outputDistToEdge / max(edgeSoftness, 0.0001), 0.0, 1.0));
       ${if (merged) {
@@ -195,7 +196,7 @@ internal object GlassShaders {
         vec2 refractedLocalCoord = localCoord + displacement;
         float refractedSd = ${shapeSd(merged, "refractedLocalCoord", continuous)};
         float sourceDistToEdge = max(-refractedSd, 0.0);
-        float sourceShapeMask = edgeSoftness <= 0.0
+        float sourceShapeMask = shaderSilhouette < 0.5 || edgeSoftness <= 0.0
           ? 1.0
           : smootherstep(clamp(sourceDistToEdge / max(edgeSoftness, 0.0001), 0.0, 1.0));
         float detailRamp = max(detailWidth * 0.25, 0.0001);
@@ -402,6 +403,7 @@ internal object GlassShaders {
     uniform float refractionFoldStrength;
     uniform float ambientResponse;
     uniform float edgeSoftness;
+    uniform float shaderSilhouette;
     uniform float refractionHeight;
     uniform float edgeRefractionWidth;
     uniform float chromaticAberrationStrength;
@@ -453,11 +455,11 @@ internal object GlassShaders {
   } else {
     "float sd = ${shapeSd(merged, "localCoord", continuous)};"
   }}
-      float coverage = ${coverage("sd", coverageOutset)};
+      float coverage = mix(${coverage("sd", coverageOutset)}, 1.0, 1.0 - shaderSilhouette);
       if (coverage <= 0.0) return vec4(0.0);
 
       float distToEdge = max(-sd, 0.0);
-      float shapeMask = edgeSoftness <= 0.0
+      float shapeMask = shaderSilhouette < 0.5 || edgeSoftness <= 0.0
         ? 1.0
         : smootherstep(clamp(distToEdge / max(edgeSoftness, 0.0001), 0.0, 1.0));
       ${if (merged) {
@@ -562,6 +564,7 @@ internal object GlassShaders {
     uniform float refractionStrength;
     uniform float refractionFoldStrength;
     uniform float edgeSoftness;
+    uniform float shaderSilhouette;
     uniform float refractionHeight;
     uniform float edgeRefractionWidth;
     uniform vec4 cornerRadii;${ifContinuous(continuous, "\n    uniform vec4 cornerExponents;")}${ifCurvatureSingle(curvature, merged, "\n    uniform float4 cornerCurves[16];")}
@@ -594,7 +597,7 @@ internal object GlassShaders {
     vec4 main(vec2 coord) {
       vec2 localCoord = materialCoord(coord);
       float outputSd = ${shapeSd(merged, "localCoord", continuous)};
-      float coverage = ${coverage("outputSd", coverageOutset)};
+      float coverage = mix(${coverage("outputSd", coverageOutset)}, 1.0, 1.0 - shaderSilhouette);
       if (coverage <= 0.0) return vec4(0.0);
 
       float outputDistToEdge = max(-outputSd, 0.0);
@@ -634,7 +637,7 @@ internal object GlassShaders {
       vec2 refractedLocalCoord = localCoord + displacement;
       float refractedSd = ${shapeSd(merged, "refractedLocalCoord", continuous)};
       float sourceDistToEdge = max(-refractedSd, 0.0);
-      float sourceShapeMask = edgeSoftness <= 0.0
+      float sourceShapeMask = shaderSilhouette < 0.5 || edgeSoftness <= 0.0
         ? 1.0
         : smootherstep(clamp(sourceDistToEdge / max(edgeSoftness, 0.0001), 0.0, 1.0));
       float detailRamp = max(detailWidth * 0.25, 0.0001);

@@ -355,6 +355,8 @@ internal data class GlassRenderParams(
   val circularCornerOptics: Boolean = false,
   /** See [HazePerformanceMode.resolveGlassLayerBlurSigma]. */
   val layerBlurSigmaPx: Float = 0f,
+  /** Whether Glass clips its output and softens its edge from the optical shape. */
+  val shaderSilhouette: Boolean = true,
 )
 
 internal data class GlassBlurEffectKey(
@@ -425,6 +427,7 @@ internal data class GlassOpticalEffectKey(
   val mergedField: GlassMergedField? = null,
   /** See [HazePerformanceMode.usesCircularCornerOptics]. */
   val circularCornerOptics: Boolean = false,
+  val shaderSilhouette: Boolean = true,
 )
 
 internal fun GlassRenderParams.opticalEffectKey() = GlassOpticalEffectKey(
@@ -449,6 +452,7 @@ internal fun GlassRenderParams.opticalEffectKey() = GlassOpticalEffectKey(
   refractionProfile = refractionProfile,
   mergedField = mergedField?.withoutLights,
   circularCornerOptics = circularCornerOptics,
+  shaderSilhouette = shaderSilhouette,
 )
 
 internal data class GlassRefractionDetailEffectKey(
@@ -470,6 +474,7 @@ internal data class GlassRefractionDetailEffectKey(
   val mergedField: GlassMergedField? = null,
   val coverageOutset: Boolean = false,
   val captureBounds: Rect? = null,
+  val shaderSilhouette: Boolean = true,
 )
 
 internal fun GlassRenderParams.refractionDetailEffectKey(
@@ -501,6 +506,7 @@ internal fun GlassRenderParams.refractionDetailEffectKey(
     sampleStepPx = sampleStepPx,
   ),
   mergedField = mergedField?.withoutLights,
+  shaderSilhouette = shaderSilhouette,
 )
 
 internal fun GlassRenderParams.activeRefractionDetailEffectKey(
@@ -665,6 +671,7 @@ internal data class ResolvedGlassStyle(
   val drawOutsetPx: Float = 0f,
   val rimHighlight: GlassRimHighlight = GlassRimHighlight.None,
   val edgeOutline: GlassEdgeOutline = GlassEdgeOutline.None,
+  val shaderSilhouette: Boolean = true,
 )
 
 internal fun resolveGlassStyle(
@@ -732,6 +739,7 @@ internal fun resolveGlassStyle(
       widthPx = with(density) { effect.rimHighlightWidth.toPx() }.finiteOrZero().coerceAtLeast(0f),
       sides = effect.rimHighlightSides,
     ).takeIf { it.isVisible } ?: GlassRimHighlight.None,
+    shaderSilhouette = effect.shaderSilhouette,
   ).withAccessibility(
     settings = effect.accessibilitySettings,
     minimumBorderSoftnessPx = defaultEdgeSoftnessPx,
@@ -867,6 +875,7 @@ internal fun buildGlassRenderParams(
     edgeOutline = style.edgeOutline.scaled(scaleFactor),
     circularCornerOptics = circularCornerOptics,
     layerBlurSigmaPx = layerBlurSigmaPx,
+    shaderSilhouette = style.shaderSilhouette,
   )
 }
 
@@ -1243,7 +1252,8 @@ private fun GlassRenderParams.hasSameOpticalEffectInputs(other: GlassRenderParam
     cornerRadii == other.cornerRadii &&
     mergedField?.withoutLights == other.mergedField?.withoutLights &&
     sampleStepPx == other.sampleStepPx &&
-    circularCornerOptics == other.circularCornerOptics
+    circularCornerOptics == other.circularCornerOptics &&
+    shaderSilhouette == other.shaderSilhouette
 
 private fun GlassRenderParams.hasSameRefractionDetailEffectInputs(
   other: GlassRenderParams,
@@ -1259,7 +1269,8 @@ private fun GlassRenderParams.hasSameRefractionDetailEffectInputs(
     edgeSoftnessPx == other.edgeSoftnessPx &&
     cornerRadii == other.cornerRadii &&
     mergedField?.withoutLights == other.mergedField?.withoutLights &&
-    refractionDetailIntensity == other.refractionDetailIntensity
+    refractionDetailIntensity == other.refractionDetailIntensity &&
+    shaderSilhouette == other.shaderSilhouette
 
 private fun GlassRenderParams.hasSameRimEffectInputs(other: GlassRenderParams): Boolean =
   coordinates == other.coordinates &&

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `GlassStyleScope.shaderSilhouette(false)` lets a host clip Glass to its own exact shape: Glass
+  still uses its optical shape for refraction, lighting and detail, but stops deriving output
+  coverage and edge softness from it, and fallback rendering skips its shape clip. Refraction stays
+  on the lighter circular SDF while the host draws the exact kyant silhouette and edge lights.
 - `prewarmGlassShaders` precompiles the default single-surface Glass runtime shaders for circular
   corners, its rim programs (including the direct-draw rim), and the progressive blur passes Haze
   Blur uses for gradient surfaces such as top bars, ahead of their first draw. Compiling runtime

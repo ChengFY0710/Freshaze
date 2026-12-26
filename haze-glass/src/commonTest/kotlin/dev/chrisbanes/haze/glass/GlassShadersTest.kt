@@ -62,7 +62,8 @@ class GlassShadersTest {
     )) {
       assertThat(uniforms(variant(true))).isEqualTo(uniforms(variant(false)))
       assertThat(variant(false)).doesNotContain(" - 2.0, sampleStep * 0.5)")
-      assertThat(variant(false)).doesNotContain("mix(shapeCoverage(")
+      assertThat(variant(false)).contains("1.0 - shaderSilhouette")
+      assertThat(variant(true)).contains("1.0 - shaderSilhouette")
       assertThat(variant(true)).contains(" - 2.0, sampleStep * 0.5)")
       // The outset fades out where the silhouette leaves the material rectangle (#1785).
       assertThat(variant(true)).contains(" - sdRectangle(localCoord, materialSize)) / max(sampleStep * 0.25, 0.0001)")
@@ -304,7 +305,9 @@ class GlassShadersTest {
     val shader = GlassShaders.buildOptical()
     val main = shader.substringAfter("vec4 main(vec2 coord)")
 
-    assertThat(shader).contains("float coverage = shapeCoverage(sd, sampleStep * 0.5);")
+    assertThat(shader).contains(
+      "float coverage = mix(shapeCoverage(sd, sampleStep * 0.5), 1.0, 1.0 - shaderSilhouette);",
+    )
     assertThat(shader)
       .contains("return composedColor.a > 0.0 ? composedColor * coverage : vec4(0.0);")
     assertThat(main.substringBefore("content.eval("))
@@ -817,6 +820,29 @@ class GlassShadersTest {
   }
 
   @Test
+  fun shaderSilhouetteFalse_declaresUniformAndUploadsZero() {
+    listOf(
+      GlassShaders.buildFused(),
+      GlassShaders.buildOptical(),
+      GlassShaders.buildRefractionDetail(),
+    ).forEach { shader ->
+      assertThat(shader).contains("uniform float shaderSilhouette;")
+      assertThat(shader).contains("1.0 - shaderSilhouette")
+      assertThat(shader).contains("shaderSilhouette < 0.5")
+    }
+
+    val size = Size(320f, 240f)
+    val effect = GlassRuntimeEffect().apply { style = GlassStyle { shaderSilhouette(false) } }
+    val style = resolveGlassStyle(effect, size, Density(1f), LayoutDirection.Ltr)
+    val params = buildGlassRenderParams(style, GlassCoordinates(size, Offset.Zero, size, 1f))
+    val optical = RecordingUniformProvider().apply { setOpticalUniforms(params.opticalEffectKey()) }
+    val detail = RecordingUniformProvider().apply { setRefractionDetailUniforms(params.refractionDetailEffectKey()) }
+
+    assertThat(optical.values["shaderSilhouette"]).isEqualTo(listOf(0f))
+    assertThat(detail.values["shaderSilhouette"]).isEqualTo(listOf(0f))
+  }
+
+  @Test
   fun refractionDetailUniforms_bindOnlyTheShaderContract() {
     val uniforms = RecordingUniformProvider()
     uniforms.setRefractionDetailUniforms(
@@ -845,6 +871,7 @@ class GlassShadersTest {
         "materialSize" to listOf(320f, 240f),
         "sampleStep" to listOf(2f),
         "edgeSoftness" to listOf(4f),
+        "shaderSilhouette" to listOf(1f),
         "cornerRadii" to listOf(1f, 2f, 3f, 4f),
         "refractionStrength" to listOf(0.5f),
         "refractionFoldStrength" to listOf(0f),

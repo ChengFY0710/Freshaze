@@ -94,10 +94,14 @@ internal class FallbackGlassDelegate(
       val mergedPaths = style.mergedField?.withoutInteractions?.let { field ->
         previous?.mergedPaths?.takeIf { it.field == field } ?: FallbackMergedPaths(field)
       }
-      val shapePath = mergedPaths?.union ?: previous
-        ?.takeIf { it.size == size && it.mergedPaths == null && it.style.cornerRadii == style.cornerRadii }
-        ?.shapePath
-        ?: style.cornerRadii.takeUnless { it.isZero() }?.toPath(size)
+      val shapePath = when {
+        !style.shaderSilhouette -> null
+        mergedPaths != null -> mergedPaths.union
+        else -> previous
+          ?.takeIf { it.size == size && it.mergedPaths == null && it.style.cornerRadii == style.cornerRadii }
+          ?.shapePath
+          ?: style.cornerRadii.takeUnless { it.isZero() }?.toPath(size)
+      }
 
       val highlightAlpha = 0.25f * style.specularIntensity * style.alpha
       fun highlightRadius(extent: Size) = max(extent.minDimension / 2f, style.edgeSoftnessPx * 4f)

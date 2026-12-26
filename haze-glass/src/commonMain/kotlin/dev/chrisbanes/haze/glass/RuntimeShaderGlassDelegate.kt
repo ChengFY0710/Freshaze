@@ -456,6 +456,7 @@ internal fun RuntimeShaderUniformProvider.setOpticalUniforms(
     scratch,
   )
   setCaptureBoundsUniform(key.coordinates.captureBounds)
+  setFloatUniform("shaderSilhouette", if (key.shaderSilhouette) 1f else 0f)
   setFloatUniform("refractionStrength", key.refractionStrength)
   setFloatUniform("refractionFoldStrength", key.refractionFoldStrength)
   setFloatUniform("ambientResponse", key.ambientResponse)
@@ -516,6 +517,7 @@ internal fun RuntimeShaderUniformProvider.setRefractionDetailUniforms(
     scratch,
   )
   setCaptureBoundsUniform(key.captureBounds)
+  setFloatUniform("shaderSilhouette", if (key.shaderSilhouette) 1f else 0f)
   setFloatUniform("refractionStrength", key.refractionStrength)
   setFloatUniform("refractionFoldStrength", key.refractionFoldStrength)
   setFloatUniform("refractionHeight", key.refractionHeightPx)

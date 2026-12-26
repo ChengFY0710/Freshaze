@@ -332,6 +332,24 @@ public class GlassStyleScope internal constructor(
   }
 
   /**
+   * Controls whether Glass derives its visible silhouette and edge softening from its optical
+   * shape. Defaults to `true`.
+   *
+   * When `false`, Glass still uses the optical shape for refraction, lighting and detail, but its
+   * output covers the whole layer bounds: coverage is always one inside the node and
+   * [edgeSoftness] is ignored. The host must clip the Glass node to its exact silhouette (for
+   * example with `Modifier.clip` on a kyant shapes shape) and draw its own edge lights. This lets
+   * the host's exact path define the visible contour while the shader keeps a lighter optical
+   * approximation, as the contour no longer follows the optical shape's rounded rectangle.
+   *
+   * [edgeOutline] and [rimHighlight] still follow the optical shape and are not meant to be used
+   * with `false` unless the host wants the optical contour's light.
+   */
+  public fun shaderSilhouette(enabled: Boolean) {
+    values.shaderSilhouette = enabled
+  }
+
+  /**
    * Sets the optical model used to refract and blur captured content.
    *
    * Replaces the whole model. To change part of the built-in model, copy it, for example
@@ -607,6 +625,7 @@ internal sealed interface GlassStyleShape {
 @Poko
 internal class GlassStyleValues(
   var shape: GlassStyleShape = GlassStyleShape.Legacy(GlassDefaults.continuousShape),
+  var shaderSilhouette: Boolean = true,
   var optics: GlassOptics = GlassOptics.regular,
   var specularIntensity: Float = GlassDefaults.specularIntensity,
   var edgeShadow: Color = GlassDefaults.edgeShadow,

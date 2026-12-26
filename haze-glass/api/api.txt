@@ -220,6 +220,7 @@ package dev.chrisbanes.haze.glass {
     method public void shape(androidx.compose.foundation.shape.RoundedCornerShape shape);
     method public void shape(dev.chrisbanes.haze.glass.ContinuousCurvatureShape shape);
     method public void shape(dev.chrisbanes.haze.glass.ContinuousRoundedCornerShape shape);
+    method public void shaderSilhouette(boolean enabled);
     method public void specularExponent(float exponent);
     method public void specularIntensity(float intensity);
     method public void surfaceProfile(dev.chrisbanes.haze.glass.SurfaceProfile profile);

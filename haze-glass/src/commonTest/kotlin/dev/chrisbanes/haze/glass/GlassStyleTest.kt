@@ -630,6 +630,39 @@ class GlassStyleTest {
   }
 
   @Test
+  fun shaderSilhouette_defaultsTrueAndChangedReplayMarksShapeDirty() {
+    assertThat(resolveGlassStyleValues(GlassStyle, GlassStyle).shaderSilhouette).isTrue()
+    assertThat(resolveGlassStyleValues(GlassStyle, GlassStyle { shaderSilhouette(false) }).shaderSilhouette)
+      .isFalse()
+
+    var enabled = true
+    val style = GlassStyle { shaderSilhouette(enabled) }
+    val effect = GlassRuntimeEffect().apply { this.style = style }
+    var dirty = 0L
+    effect.onConfigurationChanged = { dirty = dirty or it }
+    enabled = false
+    effect.compositionLocalStyle = GlassStyle
+    assertThat(effect.shaderSilhouette).isFalse()
+    assertThat(dirty and GlassDirtyFields.Shape).isEqualTo(GlassDirtyFields.Shape)
+  }
+
+  @Test
+  fun shaderSilhouetteFalse_flowsIntoRenderParamsAndEffectKeys() {
+    val size = androidx.compose.ui.geometry.Size(320f, 240f)
+    val effect = GlassRuntimeEffect().apply { style = GlassStyle { shaderSilhouette(false) } }
+    val style = resolveGlassStyle(effect, size, androidx.compose.ui.unit.Density(1f), LayoutDirection.Ltr)
+    val params = buildGlassRenderParams(
+      style,
+      GlassCoordinates(size, Offset.Zero, size, 1f),
+    )
+
+    assertThat(style.shaderSilhouette).isFalse()
+    assertThat(params.shaderSilhouette).isFalse()
+    assertThat(params.opticalEffectKey().shaderSilhouette).isFalse()
+    assertThat(params.refractionDetailEffectKey().shaderSilhouette).isFalse()
+  }
+
+  @Test
   fun edgeSoftness_rejectsInvalidValuesWhenEvaluated() {
     listOf(Dp.Unspecified, Float.NaN.dp, Float.NEGATIVE_INFINITY.dp, (-1).dp, Float.POSITIVE_INFINITY.dp)
       .forEach { invalid ->

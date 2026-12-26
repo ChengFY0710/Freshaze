@@ -111,7 +111,8 @@ private fun ResolvedGlassStyle.hasSameRenderParams(other: ResolvedGlassStyle): B
     cornerRadii == other.cornerRadii &&
     mergedField?.withoutFallbackBase == other.mergedField?.withoutFallbackBase &&
     rimHighlight == other.rimHighlight &&
-    edgeOutline == other.edgeOutline
+    edgeOutline == other.edgeOutline &&
+    shaderSilhouette == other.shaderSilhouette
 
 private fun ResolvedGlassStyle.hasSameBudgetParams(other: ResolvedGlassStyle): Boolean =
   requiresGlassGroupAlpha(alpha) == requiresGlassGroupAlpha(other.alpha) &&

@@ -18,10 +18,10 @@ class GlassReuseComparisonFieldsTest {
   fun effectKeyFields_matchGlassRenderParamsReuseComparisons() {
     // Update hasSame*EffectInputs in GlassRenderParams.kt before changing these counts.
     assertThat(fieldCount<GlassBlurEffectKey>()).isEqualTo(8)
-    assertThat(fieldCount<GlassOpticalEffectKey>()).isEqualTo(21)
+    assertThat(fieldCount<GlassOpticalEffectKey>()).isEqualTo(22)
     // coverageOutset and captureBounds are compared through coordinates in
     // hasSameRefractionDetailEffectInputs (#1775, #1785).
-    assertThat(fieldCount<GlassRefractionDetailEffectKey>()).isEqualTo(18)
+    assertThat(fieldCount<GlassRefractionDetailEffectKey>()).isEqualTo(19)
     assertThat(fieldCount<GlassRimEffectKey>()).isEqualTo(11)
   }
 
@@ -31,7 +31,7 @@ class GlassReuseComparisonFieldsTest {
     // fallbackBaseColor and fallbackColor are deliberately excluded: fallback-only, never a GlassRenderParams input.
     // drawOutsetPx is compared in hasSameBudgetParams: it sizes the layer, clip and group composite.
     // edgeOutline is compared in hasSameRenderParams; its visibility also in hasSameBudgetParams.
-    assertThat(fieldCount<ResolvedGlassStyle>()).isEqualTo(25)
+    assertThat(fieldCount<ResolvedGlassStyle>()).isEqualTo(26)
   }
 
   private inline fun <reified T> fieldCount(): Int =

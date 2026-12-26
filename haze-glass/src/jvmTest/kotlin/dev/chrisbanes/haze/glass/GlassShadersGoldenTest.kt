@@ -16,7 +16,8 @@ import kotlin.test.Test
  * fragment. The fused and optical sources were re-recorded when their Fresnel term clamped its dot
  * product (#1916). The merged sources were re-recorded when press transform denominators gained
  * a normal float floor (#2021). The curvature group records the exact continuous-curvature corner
- * sources, added with [ContinuousCurvatureShape].
+ * sources, added with [ContinuousCurvatureShape]. The fused, optical and detail sources gained the
+ * `shaderSilhouette` uniform when hosts could take over the silhouette.
  * Pixel and profile regressions cover their rendering behavior.
  *
  * To re-record after an intended source change, run
